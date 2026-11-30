@@ -21,6 +21,10 @@ function panelBackground() {
   return style.backgroundColor;
 }
 
+function textColor(text: string) {
+  return StyleSheet.flatten(screen.getByText(text).props.style).color;
+}
+
 describe('DiagnosticsOverlay', () => {
   it('renders nothing and reads nothing when disabled', async () => {
     await render(<DiagnosticsOverlay enabled={false} />);
@@ -51,6 +55,28 @@ describe('DiagnosticsOverlay', () => {
     await act(() => mock.emitFps(47.4));
 
     expect(screen.getByText('47')).toBeTruthy();
+  });
+
+  it('rates UI FPS against the display refresh rate', async () => {
+    await render(<DiagnosticsOverlay />);
+
+    await act(() => mock.emitFrameStats({ fps: 60, refreshRate: 60 }));
+    expect(textColor('60')).toBe('#34D399'); // good
+
+    // The same 60 fps is janky on a 120 Hz display.
+    await act(() => mock.emitFrameStats({ fps: 60, refreshRate: 120 }));
+    expect(textColor('60')).toBe('#F87171'); // bad
+  });
+
+  it('shows the longest UI frame and counts UI stalls', async () => {
+    await render(<DiagnosticsOverlay />);
+
+    await act(() => mock.emitFrameStats({ maxFrameMs: 212.4, stalls: 2 }));
+    await act(() => mock.emitFrameStats({ maxFrameMs: 18, stalls: 1 }));
+
+    expect(screen.getByText('UI frame')).toBeTruthy();
+    expect(screen.getByText('18 ms')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy(); // UI stalls, cumulative
   });
 
   it('shows "n/a" for a missing battery instead of a negative percentage', async () => {

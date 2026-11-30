@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { renderHook } from '@testing-library/react-native';
-import { getStartupTime, useStartupTime } from '../startup';
+import { getStartupTime, useStartupTime, wasPrewarmed } from '../startup';
 
 jest.mock('../NativeNativeDiagnostics');
 
@@ -49,5 +49,16 @@ describe('startup time', () => {
     });
 
     expect(renders[0]).toBe(mock.DEFAULTS.processUptime);
+  });
+});
+
+describe('wasPrewarmed', () => {
+  it('asks native once and caches the answer', () => {
+    native.wasPrewarmed.mockReturnValue(true);
+
+    expect(wasPrewarmed()).toBe(true);
+    native.wasPrewarmed.mockReturnValue(false);
+    expect(wasPrewarmed()).toBe(true);
+    expect(native.wasPrewarmed).toHaveBeenCalledTimes(1);
   });
 });

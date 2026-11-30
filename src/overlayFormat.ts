@@ -51,14 +51,40 @@ export function formatBattery(level: number | null): string {
   return level < 0 ? 'n/a' : `${Math.round(level * 100)}%`;
 }
 
-export function fpsLevel(fps: number | null): Level {
+export const DEFAULT_REFRESH_RATE = 60;
+
+/**
+ * Rates FPS against the frame rate the display runs at, so 60 fps is good on
+ * a 60 Hz screen but janky on a 120 Hz one.
+ */
+export function fpsLevel(
+  fps: number | null,
+  refreshRate: number = DEFAULT_REFRESH_RATE
+): Level {
   if (fps === null) {
     return 'neutral';
   }
-  if (fps >= 55) {
+  const target = refreshRate > 0 ? refreshRate : DEFAULT_REFRESH_RATE;
+  if (fps >= target * 0.9) {
     return 'good';
   }
-  return fps >= 40 ? 'warn' : 'bad';
+  return fps >= target * (2 / 3) ? 'warn' : 'bad';
+}
+
+/** Longest frame gap: amber past two frames, red at 100 ms (a stall). */
+export function frameLevel(
+  ms: number | null,
+  refreshRate: number = DEFAULT_REFRESH_RATE
+): Level {
+  if (ms === null) {
+    return 'neutral';
+  }
+  if (ms >= 100) {
+    return 'bad';
+  }
+  const target = refreshRate > 0 ? refreshRate : DEFAULT_REFRESH_RATE;
+  // Two frame intervals, plus 1 ms of timer jitter.
+  return ms > 2000 / target + 1 ? 'warn' : 'good';
 }
 
 /** CPU is a percentage of one core, so 100 means one core fully busy. */

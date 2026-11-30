@@ -1,13 +1,44 @@
 #import "NativeDiagnostics.h"
 #import <UIKit/UIKit.h>
 #import <mach/mach.h>
+#import <sys/resource.h>
 #import <sys/sysctl.h>
 #import <sys/time.h>
+#import <sys/utsname.h>
+
+// Matches the JS stall threshold in jsFps.ts.
+static const CFTimeInterval kStallThreshold = 0.1;
 
 @implementation NativeDiagnostics {
+  // UIScreen and UIDevice are main-thread APIs, so these are read once in
+  // init, which requiresMainQueueSetup runs on the main thread.
+  NSInteger _maximumFramesPerSecond;
+  BOOL _isPhone;
+
+  // Frame monitoring state. Only touched on the main thread.
   CADisplayLink *_displayLink;
   CFTimeInterval _windowStart;
+  CFTimeInterval _lastFrame;
+  CFTimeInterval _expectedInterval;
+  CFTimeInterval _intervalSum;
+  CFTimeInterval _maxFrame;
   NSUInteger _frameCount;
+  NSUInteger _dropped;
+  NSUInteger _stalls;
+}
+
++ (BOOL)requiresMainQueueSetup
+{
+  return YES;
+}
+
+- (instancetype)init
+{
+  if (self = [super init]) {
+    _maximumFramesPerSecond = UIScreen.mainScreen.maximumFramesPerSecond;
+    _isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+  }
+  return self;
 }
 
 - (NSNumber *)getBatteryLevel {
@@ -88,47 +119,112 @@
   }
 }
 
-- (NSNumber *)getCpuUsage {
-  thread_array_t threads;
-  mach_msg_type_number_t threadCount;
-
-  if (task_threads(mach_task_self(), &threads, &threadCount) != KERN_SUCCESS) {
+// Cumulative and stateless, so every caller can work out its own average
+// without disturbing anyone else's. Includes threads that have exited.
+- (NSNumber *)getProcessCpuTime {
+  struct rusage usage;
+  if (getrusage(RUSAGE_SELF, &usage) != 0) {
     return @(-1);
   }
+  double userMs = usage.ru_utime.tv_sec * 1000.0 + usage.ru_utime.tv_usec / 1000.0;
+  double systemMs = usage.ru_stime.tv_sec * 1000.0 + usage.ru_stime.tv_usec / 1000.0;
+  return @(userMs + systemMs);
+}
 
-  double total = 0;
-  for (mach_msg_type_number_t i = 0; i < threadCount; i++) {
-    thread_basic_info_data_t info;
-    mach_msg_type_number_t infoCount = THREAD_BASIC_INFO_COUNT;
+// iOS sets ActivePrewarm=1 in the environment of a process it launched ahead
+// of time, before the user opened the app.
+- (NSNumber *)wasPrewarmed {
+  NSString *value = NSProcessInfo.processInfo.environment[@"ActivePrewarm"];
+  return @([value isEqualToString:@"1"]);
+}
 
-    if (thread_info(threads[i], THREAD_BASIC_INFO, (thread_info_t)&info, &infoCount) == KERN_SUCCESS) {
-      if (!(info.flags & TH_FLAGS_IDLE)) {
-        total += info.cpu_usage / (double)TH_USAGE_SCALE * 100.0;
-      }
+- (NSNumber *)getRefreshRate {
+  NSInteger rate = _maximumFramesPerSecond > 0 ? _maximumFramesPerSecond : 60;
+  if (rate > 60) {
+    // iPhones cap apps at 60 Hz unless they opt in to ProMotion through
+    // Info.plist (iPads don't need to), and Low Power Mode caps everyone.
+    BOOL optedIn =
+        [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CADisableMinimumFrameDurationOnPhone"] boolValue];
+    if ((_isPhone && !optedIn) || NSProcessInfo.processInfo.isLowPowerModeEnabled) {
+      rate = 60;
     }
+  }
+  return @(rate);
+}
 
-    // task_threads gave us a reference to each thread; release it.
-    mach_port_deallocate(mach_task_self(), threads[i]);
+- (NSDictionary *)getDeviceInfo {
+  NSString *model = NSProcessInfo.processInfo.environment[@"SIMULATOR_MODEL_IDENTIFIER"];
+  if (model == nil) {
+    struct utsname systemInfo;
+    uname(&systemInfo);
+    model = [NSString stringWithCString:systemInfo.machine encoding:NSUTF8StringEncoding];
   }
 
-  vm_deallocate(mach_task_self(), (vm_address_t)threads, threadCount * sizeof(thread_t));
+  NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+  NSString *osVersion = os.patchVersion > 0
+      ? [NSString stringWithFormat:@"%ld.%ld.%ld", (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion]
+      : [NSString stringWithFormat:@"%ld.%ld", (long)os.majorVersion, (long)os.minorVersion];
 
-  return @(total);
+  NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+  return @{
+    @"model" : model ?: @"unknown",
+    @"manufacturer" : @"Apple",
+    @"osVersion" : osVersion,
+    @"appVersion" : info[@"CFBundleShortVersionString"] ?: @"unknown",
+    @"buildNumber" : info[@"CFBundleVersion"] ?: @"unknown",
+    @"bundleId" : NSBundle.mainBundle.bundleIdentifier ?: @"unknown",
+  };
+}
+
+// Must run on the main thread.
+- (void)startWindow:(CADisplayLink *)link {
+  _windowStart = link.timestamp;
+  _lastFrame = link.timestamp;
+  _expectedInterval = link.targetTimestamp - link.timestamp;
+  _intervalSum = 0;
+  _maxFrame = 0;
+  _frameCount = 0;
+  _dropped = 0;
+  _stalls = 0;
 }
 
 - (void)displayLinkTick:(CADisplayLink *)link {
   if (_windowStart == 0) {
-    _windowStart = link.timestamp;
+    [self startWindow:link];
     return;
   }
 
+  CFTimeInterval frame = link.timestamp - _lastFrame;
   _frameCount++;
-  CFTimeInterval elapsed = link.timestamp - _windowStart;
+  _maxFrame = MAX(_maxFrame, frame);
+  if (_expectedInterval > 0) {
+    // A frame that took 2.6 intervals means about two refreshes went by
+    // without a new frame.
+    long intervals = lround(frame / _expectedInterval);
+    _dropped += (NSUInteger)MAX(0L, intervals - 1);
+  }
+  if (frame >= kStallThreshold) {
+    _stalls++;
+  }
 
+  // The interval the display link is actually running at, which reflects
+  // ProMotion, the Info.plist opt-in and Low Power Mode.
+  _expectedInterval = link.targetTimestamp - link.timestamp;
+  _intervalSum += _expectedInterval;
+  _lastFrame = link.timestamp;
+
+  CFTimeInterval elapsed = link.timestamp - _windowStart;
   if (elapsed >= 1.0) {
-    [self emitOnFpsUpdate:@(_frameCount / elapsed)];
-    _frameCount = 0;
-    _windowStart = link.timestamp;
+    double averageInterval = _intervalSum / _frameCount;
+    double refreshRate = averageInterval > 0 ? round(1.0 / averageInterval) : 60;
+    [self emitOnFrameStats:@{
+      @"fps" : @(_frameCount / elapsed),
+      @"refreshRate" : @(refreshRate),
+      @"maxFrameMs" : @(_maxFrame * 1000.0),
+      @"droppedFrames" : @(_dropped),
+      @"stalls" : @(_stalls),
+    }];
+    [self startWindow:link];
   }
 }
 
@@ -137,7 +233,6 @@
     if (self->_displayLink) {
       return;
     }
-    self->_frameCount = 0;
     self->_windowStart = 0;
     self->_displayLink = [CADisplayLink displayLinkWithTarget:self
                                                      selector:@selector(displayLinkTick:)];
@@ -166,9 +261,8 @@
 }
 
 // Frames stop while backgrounded, so start a fresh window instead of
-// reporting the whole background period as a few frames.
+// reporting the whole background period as one huge stall.
 - (void)appWillEnterForeground {
-  _frameCount = 0;
   _windowStart = 0;
 }
 

@@ -8,6 +8,7 @@ import {
   formatDuration,
   formatFps,
   fpsLevel,
+  frameLevel,
   thermalLevel,
   worstLevel,
   type Level,
@@ -61,13 +62,38 @@ describe('small formatters', () => {
 describe('levels', () => {
   it.each<[number | null, Level]>([
     [60, 'good'],
-    [55, 'good'],
-    [54, 'warn'],
+    [54, 'good'],
+    [53, 'warn'],
     [40, 'warn'],
     [39, 'bad'],
     [null, 'neutral'],
-  ])('fps %p is %p', (fps, level) => {
+  ])('fps %p is %p on a 60 Hz display', (fps, level) => {
     expect(fpsLevel(fps)).toBe(level);
+  });
+
+  it.each<[number, Level]>([
+    [120, 'good'],
+    [108, 'good'],
+    [60, 'bad'],
+    [90, 'warn'],
+  ])('fps %p is %p on a 120 Hz display', (fps, level) => {
+    expect(fpsLevel(fps, 120)).toBe(level);
+  });
+
+  it('falls back to 60 Hz for an invalid refresh rate', () => {
+    expect(fpsLevel(54, 0)).toBe('good');
+  });
+
+  it.each<[number | null, number, Level]>([
+    [16, 60, 'good'],
+    [34, 60, 'good'],
+    [35, 60, 'warn'],
+    [17, 120, 'good'],
+    [20, 120, 'warn'],
+    [100, 60, 'bad'],
+    [null, 60, 'neutral'],
+  ])('frame %p ms at %p Hz is %p', (ms, rate, level) => {
+    expect(frameLevel(ms, rate)).toBe(level);
   });
 
   it.each<[number, Level]>([

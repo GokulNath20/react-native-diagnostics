@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react-native';
-import { useFps } from '../fps';
+import { getLatestFrameStats, useFps, useFrameStats } from '../fps';
 
 jest.mock('../NativeNativeDiagnostics');
 
@@ -29,7 +29,7 @@ describe('useFps', () => {
 
   it('stops native monitoring and unsubscribes on unmount', async () => {
     const { unmount } = await renderHook(() => useFps());
-    expect(mock.fpsListenerCount()).toBe(1);
+    expect(mock.fpsListenerCount()).toBeGreaterThan(0);
 
     await unmount();
 
@@ -100,5 +100,64 @@ describe('useFps', () => {
     expect(native.stopFpsMonitoring).not.toHaveBeenCalled();
     await act(() => mock.emitFps(30));
     expect(other.result.current).toBe(30);
+  });
+});
+
+describe('useFrameStats', () => {
+  it('reports the latest window and accumulates drops and stalls', async () => {
+    const { result } = await renderHook(() => useFrameStats());
+
+    expect(result.current).toEqual({
+      fps: null,
+      refreshRate: null,
+      maxFrameMs: null,
+      droppedFrames: 0,
+      stallCount: 0,
+    });
+
+    await act(() =>
+      mock.emitFrameStats({
+        fps: 100,
+        refreshRate: 120,
+        maxFrameMs: 140,
+        droppedFrames: 20,
+        stalls: 1,
+      })
+    );
+    await act(() =>
+      mock.emitFrameStats({
+        fps: 118,
+        refreshRate: 120,
+        maxFrameMs: 9,
+        droppedFrames: 2,
+        stalls: 0,
+      })
+    );
+
+    expect(result.current).toEqual({
+      fps: 118,
+      refreshRate: 120,
+      maxFrameMs: 9,
+      droppedFrames: 22,
+      stallCount: 1,
+    });
+  });
+
+  it('shares the native monitor with useFps', async () => {
+    await renderHook(() => useFps());
+    await renderHook(() => useFrameStats());
+
+    expect(native.startFpsMonitoring).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the latest window for snapshots only while monitoring', async () => {
+    const { unmount } = await renderHook(() => useFrameStats());
+    expect(getLatestFrameStats()).toBeNull();
+
+    await act(() => mock.emitFps(57));
+    expect(getLatestFrameStats()?.fps).toBe(57);
+
+    await unmount();
+    expect(getLatestFrameStats()).toBeNull();
   });
 });

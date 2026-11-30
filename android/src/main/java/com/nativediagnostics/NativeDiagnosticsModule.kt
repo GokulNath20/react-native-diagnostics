@@ -3,6 +3,9 @@ package com.nativediagnostics
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Debug
@@ -11,9 +14,14 @@ import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
 import android.view.Choreographer
+import android.view.Display
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.UiThreadUtil
+import com.facebook.react.bridge.WritableMap
+import kotlin.math.max
+import kotlin.math.roundToLong
 
 class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
   NativeNativeDiagnosticsSpec(reactContext), LifecycleEventListener {
@@ -22,11 +30,16 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
     reactContext.addLifecycleEventListener(this)
   }
 
-  private var lastCpuTimeMs = Process.getElapsedCpuTime()
-  private var lastWallTimeMs = SystemClock.elapsedRealtime()
+  // Frame monitoring state. Only touched on the UI thread.
   private var fpsRunning = false
-  private var fpsFrameCount = 0
-  private var fpsWindowStartNanos = 0L
+  private var windowStartNanos = 0L
+  private var lastFrameNanos = 0L
+  private var frameIntervalNanos = 0L
+  private var windowRefreshRate = 0.0
+  private var windowFrames = 0
+  private var windowMaxFrameNanos = 0L
+  private var windowDropped = 0L
+  private var windowStalls = 0
 
   private val frameCallback = object : Choreographer.FrameCallback {
     override fun doFrame(frameTimeNanos: Long) {
@@ -34,20 +47,50 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
         return
       }
 
-      if (fpsWindowStartNanos == 0L) {
-        fpsWindowStartNanos = frameTimeNanos
+      if (windowStartNanos == 0L) {
+        startWindow(frameTimeNanos)
       } else {
-        fpsFrameCount++
-        val elapsedNanos = frameTimeNanos - fpsWindowStartNanos
+        val frameNanos = frameTimeNanos - lastFrameNanos
+        windowFrames++
+        windowMaxFrameNanos = max(windowMaxFrameNanos, frameNanos)
+        // A frame that took 2.6 intervals means about two vsyncs went by
+        // without a new frame.
+        val intervals = (frameNanos.toDouble() / frameIntervalNanos).roundToLong()
+        windowDropped += max(0L, intervals - 1)
+        if (frameNanos >= STALL_THRESHOLD_NANOS) {
+          windowStalls++
+        }
+        lastFrameNanos = frameTimeNanos
+
+        val elapsedNanos = frameTimeNanos - windowStartNanos
         if (elapsedNanos >= 1_000_000_000L) {
-          emitOnFpsUpdate(fpsFrameCount * 1_000_000_000.0 / elapsedNanos)
-          fpsFrameCount = 0
-          fpsWindowStartNanos = frameTimeNanos
+          val stats = Arguments.createMap().apply {
+            putDouble("fps", windowFrames * 1_000_000_000.0 / elapsedNanos)
+            putDouble("refreshRate", windowRefreshRate)
+            putDouble("maxFrameMs", windowMaxFrameNanos / 1_000_000.0)
+            putDouble("droppedFrames", windowDropped.toDouble())
+            putDouble("stalls", windowStalls.toDouble())
+          }
+          emitOnFrameStats(stats)
+          startWindow(frameTimeNanos)
         }
       }
 
       Choreographer.getInstance().postFrameCallback(this)
     }
+  }
+
+  // Adaptive-refresh displays switch rates (e.g. 120 Hz while scrolling, 60
+  // when idle), so the rate is read again at the start of every window.
+  private fun startWindow(frameTimeNanos: Long) {
+    windowRefreshRate = getRefreshRate()
+    frameIntervalNanos = (1_000_000_000.0 / windowRefreshRate).toLong()
+    windowStartNanos = frameTimeNanos
+    lastFrameNanos = frameTimeNanos
+    windowFrames = 0
+    windowMaxFrameNanos = 0L
+    windowDropped = 0L
+    windowStalls = 0
   }
 
   override fun getBatteryLevel(): Double {
@@ -94,6 +137,55 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
     return (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()).toDouble()
   }
 
+  // Cumulative and stateless, so every caller can work out its own average
+  // without disturbing anyone else's.
+  override fun getProcessCpuTime(): Double {
+    return Process.getElapsedCpuTime().toDouble()
+  }
+
+  // Android has no equivalent of iOS pre-warming.
+  override fun wasPrewarmed(): Boolean = false
+
+  override fun getRefreshRate(): Double {
+    val displayManager =
+      reactApplicationContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    val rate = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
+    return if (rate > 0f) rate.toDouble() else DEFAULT_REFRESH_RATE
+  }
+
+  override fun getDeviceInfo(): WritableMap {
+    val packageInfo = packageInfo()
+    val buildNumber = when {
+      packageInfo == null -> "unknown"
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> packageInfo.longVersionCode.toString()
+      else -> @Suppress("DEPRECATION") packageInfo.versionCode.toString()
+    }
+
+    return Arguments.createMap().apply {
+      putString("model", Build.MODEL)
+      putString("manufacturer", Build.MANUFACTURER)
+      putString("osVersion", Build.VERSION.RELEASE)
+      putString("appVersion", packageInfo?.versionName ?: "unknown")
+      putString("buildNumber", buildNumber)
+      putString("bundleId", reactApplicationContext.packageName)
+    }
+  }
+
+  private fun packageInfo(): PackageInfo? {
+    val packageManager = reactApplicationContext.packageManager
+    val packageName = reactApplicationContext.packageName
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+      } else {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0)
+      }
+    } catch (e: PackageManager.NameNotFoundException) {
+      null
+    }
+  }
+
   override fun getMemoryUsage(): Double {
     val memoryInfo = Debug.MemoryInfo()
     Debug.getMemoryInfo(memoryInfo)
@@ -119,31 +211,13 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  override fun getCpuUsage(): Double {
-    val cpuTimeMs = Process.getElapsedCpuTime()
-    val wallTimeMs = SystemClock.elapsedRealtime()
-
-    val cpuDelta = cpuTimeMs - lastCpuTimeMs
-    val wallDelta = wallTimeMs - lastWallTimeMs
-
-    lastCpuTimeMs = cpuTimeMs
-    lastWallTimeMs = wallTimeMs
-
-    if (wallDelta <= 0) {
-      return 0.0
-    }
-
-    return cpuDelta * 100.0 / wallDelta
-  }
-
   override fun startFpsMonitoring() {
     UiThreadUtil.runOnUiThread {
       if (fpsRunning) {
         return@runOnUiThread
       }
       fpsRunning = true
-      fpsFrameCount = 0
-      fpsWindowStartNanos = 0L
+      windowStartNanos = 0L
       Choreographer.getInstance().postFrameCallback(frameCallback)
     }
   }
@@ -157,10 +231,9 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
 
   // Called on the UI thread when the app returns to the foreground. Frames
   // stop while backgrounded, so start a fresh window instead of reporting the
-  // whole background period as a few frames.
+  // whole background period as one huge stall.
   override fun onHostResume() {
-    fpsFrameCount = 0
-    fpsWindowStartNanos = 0L
+    windowStartNanos = 0L
   }
 
   override fun onHostPause() {}
@@ -180,5 +253,8 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
 
   companion object {
     const val NAME = NativeNativeDiagnosticsSpec.NAME
+    private const val DEFAULT_REFRESH_RATE = 60.0
+    // Matches the JS stall threshold in jsFps.ts.
+    private const val STALL_THRESHOLD_NANOS = 100_000_000L
   }
 }

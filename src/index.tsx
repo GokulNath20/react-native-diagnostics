@@ -7,17 +7,23 @@ export type { BatteryState } from './battery';
 export { getMemoryUsage } from './memory';
 export { getThermalState } from './thermal';
 export type { ThermalState } from './thermal';
-export { getCpuUsage } from './cpu';
+export { createCpuSampler, getCpuUsage } from './cpu';
+export type { CpuSampler } from './cpu';
 export { getFreeDiskStorage } from './disk';
-export { getStartupTime, useStartupTime } from './startup';
+export { getStartupTime, useStartupTime, wasPrewarmed } from './startup';
+export { getDiagnosticsSnapshot } from './snapshot';
+export type {
+  DiagnosticsSnapshot,
+  DiagnosticsSnapshotOptions,
+} from './snapshot';
 export { useDiagnostics } from './useDiagnostics';
 export type {
   Diagnostics,
   DiagnosticsMetric,
   UseDiagnosticsOptions,
 } from './useDiagnostics';
-export { useFps } from './fps';
-export type { UseFpsOptions } from './fps';
+export { useFps, useFrameStats } from './fps';
+export type { FrameStats, UseFpsOptions, UseFrameStatsOptions } from './fps';
 export { useJsFps } from './jsFps';
 export type { JsFps, UseJsFpsOptions } from './jsFps';
 export { DiagnosticsOverlay } from './DiagnosticsOverlay';

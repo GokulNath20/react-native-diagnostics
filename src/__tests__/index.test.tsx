@@ -7,9 +7,11 @@ jest.mock('../NativeNativeDiagnostics');
 it('exposes the documented API', () => {
   expect(Object.keys(api).sort()).toEqual([
     'DiagnosticsOverlay',
+    'createCpuSampler',
     'getBatteryLevel',
     'getBatteryState',
     'getCpuUsage',
+    'getDiagnosticsSnapshot',
     'getFreeDiskStorage',
     'getMemoryUsage',
     'getStartupTime',
@@ -17,7 +19,9 @@ it('exposes the documented API', () => {
     'isLowPowerModeEnabled',
     'useDiagnostics',
     'useFps',
+    'useFrameStats',
     'useJsFps',
     'useStartupTime',
+    'wasPrewarmed',
   ]);
 });
