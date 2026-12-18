@@ -52,9 +52,12 @@ export type FrameStats = {
   refreshRate: number | null;
   /** Longest gap between two UI frames in the last second, in ms. */
   maxFrameMs: number | null;
-  /** Refreshes with no new UI frame since the hook started. */
-  droppedFrames: number;
-  /** UI frame gaps of 100 ms or more since the hook started. */
+  /**
+   * Running total of refreshes with no new UI frame since the hook started.
+   * Names ending in Count are totals; the others cover the last second.
+   */
+  droppedFrameCount: number;
+  /** Running total of UI frame gaps of 100 ms or more since the hook started. */
   stallCount: number;
 };
 
@@ -62,7 +65,7 @@ const INITIAL: FrameStats = {
   fps: null,
   refreshRate: null,
   maxFrameMs: null,
-  droppedFrames: 0,
+  droppedFrameCount: 0,
   stallCount: 0,
 };
 
@@ -86,7 +89,7 @@ export function useFrameStats({
         fps: window.fps,
         refreshRate: window.refreshRate,
         maxFrameMs: window.maxFrameMs,
-        droppedFrames: prev.droppedFrames + window.droppedFrames,
+        droppedFrameCount: prev.droppedFrameCount + window.droppedFrames,
         stallCount: prev.stallCount + window.stalls,
       }));
     });

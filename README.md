@@ -270,7 +270,7 @@ Sentry.setContext('diagnostics', getDiagnosticsSnapshot());
 }
 ```
 
-- `frames` is `null` unless something is monitoring frames at that moment: a mounted `DiagnosticsOverlay`, `useFps` or `useFrameStats`.
+- `frames` is `null` unless something is monitoring frames at that moment: a mounted `DiagnosticsOverlay`, `useFps` or `useFrameStats`. Every value in it covers the last second only, so `droppedFrames` and `stalls` are not running totals (those are `droppedFrameCount` and `stallCount` in `useFrameStats`).
 - `startup.timeMs` is `null` until `getStartupTime()` has been called, for example by the overlay or `useStartupTime`. Taking a snapshot never records the startup time itself.
 - `cpuUsage` is averaged since the previous snapshot (since process start for the first one).
 - On iOS, sending free disk space off the device requires the `7D9E.1` reason in your app's privacy manifest (see [iOS privacy manifest](#ios-privacy-manifest)). To leave it out, pass `getDiagnosticsSnapshot({ metrics: { disk: false } })`.
@@ -352,21 +352,21 @@ Returns the UI (native) frame rate as `number | null`. It updates about once per
 #### `useFrameStats(options?)`
 
 ```tsx
-const { fps, refreshRate, maxFrameMs, droppedFrames, stallCount } =
+const { fps, refreshRate, maxFrameMs, droppedFrameCount, stallCount } =
   useFrameStats();
 ```
 
 Detailed UI (native) frame statistics, updated about once per second. Shares the native monitor with `useFps`.
 
-| Field           | Type             | Description                                                                 |
-| --------------- | ---------------- | --------------------------------------------------------------------------- |
-| `fps`           | `number \| null` | UI frames per second over the last second.                                  |
-| `refreshRate`   | `number \| null` | Frame rate the display ran at for your app, e.g. `60`, `90` or `120`.       |
-| `maxFrameMs`    | `number \| null` | Longest gap between two UI frames in the last second, in ms.                |
-| `droppedFrames` | `number`         | Display refreshes with no new frame from your app since the hook started.   |
-| `stallCount`    | `number`         | UI frame gaps of 100 ms or more since the hook started.                     |
+| Field               | Type             | Description                                                                         |
+| ------------------- | ---------------- | ----------------------------------------------------------------------------------- |
+| `fps`               | `number \| null` | UI frames per second over the last second.                                          |
+| `refreshRate`       | `number \| null` | Frame rate the display ran at for your app, e.g. `60`, `90` or `120`.               |
+| `maxFrameMs`        | `number \| null` | Longest gap between two UI frames in the last second, in ms.                        |
+| `droppedFrameCount` | `number`         | Running total of display refreshes with no new frame from your app since the hook started. |
+| `stallCount`        | `number`         | Running total of UI frame gaps of 100 ms or more since the hook started.            |
 
-The values are `null` until the first reading. `refreshRate` follows adaptive displays as they switch rates. On iOS it also reflects the ProMotion opt-in and Low Power Mode.
+Fields ending in `Count` are running totals; the others cover the last second. The values are `null` until the first reading. `refreshRate` follows adaptive displays as they switch rates. On iOS it also reflects the ProMotion opt-in and Low Power Mode.
 
 #### `useJsFps(options?)`
 
@@ -411,6 +411,7 @@ Returns the startup time in ms (see `getStartupTime`) measured when the componen
 ## Upgrading from 0.1
 
 Rebuild your app after upgrading, because the native code changed. The JS API is backwards compatible, but some values behave differently:
+
 
 - **CPU on iOS** is now averaged since the previous read, as on Android, instead of an instant reading. The two platforms now report comparable numbers.
 - **CPU readings no longer interfere with each other.** In 0.1 on Android, each call reset the window for every other caller.

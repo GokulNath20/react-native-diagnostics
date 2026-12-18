@@ -44,7 +44,9 @@ export type DiagnosticsSnapshot = {
     fps: number;
     refreshRate: number;
     maxFrameMs: number;
+    /** Refreshes with no new UI frame in the last second (not a total). */
     droppedFrames: number;
+    /** UI frame gaps of 100 ms or more in the last second (not a total). */
     stalls: number;
   } | null;
   startup: {

@@ -111,7 +111,7 @@ describe('useFrameStats', () => {
       fps: null,
       refreshRate: null,
       maxFrameMs: null,
-      droppedFrames: 0,
+      droppedFrameCount: 0,
       stallCount: 0,
     });
 
@@ -138,7 +138,7 @@ describe('useFrameStats', () => {
       fps: 118,
       refreshRate: 120,
       maxFrameMs: 9,
-      droppedFrames: 22,
+      droppedFrameCount: 22,
       stallCount: 1,
     });
   });
