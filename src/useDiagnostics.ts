@@ -7,7 +7,7 @@ import {
 } from './battery';
 import { getMemoryUsage } from './memory';
 import { getThermalState, type ThermalState } from './thermal';
-import { getCpuUsage } from './cpu';
+import { createCpuSampler } from './cpu';
 import { getFreeDiskStorage } from './disk';
 
 export type DiagnosticsMetric =
@@ -97,6 +97,9 @@ export function useDiagnostics(
   const { enabled = true, metrics = {}, intervalMs } = options;
   const isActive = (metric: DiagnosticsMetric) =>
     enabled && metrics[metric] !== false;
+  // Each hook gets its own CPU averaging window, so several hooks (or the
+  // overlay plus your own code) don't shorten each other's readings.
+  const [readCpu] = useState(createCpuSampler);
   const batteryIntervalMs =
     options.batteryIntervalMs ?? intervalMs ?? DEFAULT_INTERVALS_MS.battery;
 
@@ -127,7 +130,7 @@ export function useDiagnostics(
       isActive('thermal')
     ),
     cpuUsage: usePolledValue(
-      getCpuUsage,
+      readCpu,
       options.cpuIntervalMs ?? intervalMs ?? DEFAULT_INTERVALS_MS.cpu,
       isActive('cpu')
     ),

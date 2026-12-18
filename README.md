@@ -81,15 +81,17 @@ export default function RootLayout() {
 | **JS FPS**    | How smoothly the JS thread runs. Drops when JavaScript blocks, e.g. a heavy render or loop. |
 | **CPU**       | CPU used by your app, as a percentage of one core (can exceed 100 on multi-core devices).  |
 | **Memory**    | Memory used by your app process.                                                            |
+| **UI frame**  | Longest gap between two UI frames in the last second.                                       |
+| **UI stalls** | Number of UI freezes of 100 ms or more since the overlay appeared.                          |
 | **JS frame**  | Longest gap between two JS frames in the last second.                                       |
 | **JS stalls** | Number of JS freezes of 100 ms or more since the overlay appeared.                          |
 | **Thermal**   | How hot the device is: `nominal`, `fair`, `serious` or `critical`.                          |
 | **Battery**   | Battery level and charging state. `n/a` on simulators, which have no battery.               |
 | **Low power** | Whether iOS Low Power Mode or Android Battery Saver is on.                                  |
 | **Disk free** | Free storage available to your app.                                                         |
-| **Startup**   | Time from process start until the overlay first rendered.                                   |
+| **Startup**   | Time from process start until the overlay first rendered. `prewarmed` when iOS started the app ahead of time, which makes the time meaningless. |
 
-Values are green when healthy, amber when worth a look and red when there's a problem. The dot next to **DIAGNOSTICS** shows the worst of FPS, CPU and thermal state, so you can tell at a glance whether something is wrong. The bars under each FPS value show the last 30 seconds.
+Values are green when healthy, amber when worth a look and red when there's a problem. UI FPS is rated against the display's actual refresh rate, so 60 fps is green on a 60 Hz screen but red on a 120 Hz one. JS FPS is rated against at most 60, because a JS thread that keeps up at 60 fps is healthy on any screen. The dot next to **DIAGNOSTICS** shows the worst of FPS, CPU and thermal state, so you can tell at a glance whether something is wrong. The bars under each FPS value show the last 30 seconds.
 
 ### Using the overlay
 
@@ -222,6 +224,10 @@ Drag it out of the way, start it in another corner with `position`, or pass exac
 
 FPS and JS frame need about a second of frames before the first reading. Any other value shows `--` when the device can't report it.
 
+**UI FPS is stuck at 60 on a 120 Hz iPhone.**
+
+iPhones limit apps to 60 Hz unless the app opts in to ProMotion by setting `CADisableMinimumFrameDurationOnPhone` to `true` in `Info.plist`. Low Power Mode also limits every app to 60 Hz. The overlay detects both and rates FPS against 60, so 60 still shows green.
+
 **FPS looks low in development.**
 
 Debug builds run JavaScript much more slowly than release builds. Use the overlay in development to spot relative changes, and check a release build for real-world numbers.
@@ -242,6 +248,32 @@ function PerformanceBadge() {
 ```
 
 The hooks and functions are described in the [API](#api) below.
+
+## Attaching diagnostics to bug reports
+
+`getDiagnosticsSnapshot()` returns every value plus device and app details in one plain object, ready for `JSON.stringify`:
+
+```tsx
+import { getDiagnosticsSnapshot } from 'react-native-diagnostics';
+
+Sentry.setContext('diagnostics', getDiagnosticsSnapshot());
+```
+
+```json
+{
+  "timestamp": "2026-11-30T10:24:03.512Z",
+  "device": { "platform": "ios", "model": "iPhone16,1", "manufacturer": "Apple", "osVersion": "26.1", "refreshRate": 120 },
+  "app": { "version": "1.4.0", "buildNumber": "42", "bundleId": "com.example.app", "debug": false, "hermes": true, "reactNativeVersion": "0.86.2" },
+  "diagnostics": { "batteryLevel": 0.57, "batteryState": "unplugged", "lowPowerMode": false, "memoryUsage": 184549376, "thermalState": "nominal", "cpuUsage": 23.4, "freeDiskStorage": 51539607552 },
+  "frames": { "fps": 112.6, "refreshRate": 120, "maxFrameMs": 41.7, "droppedFrames": 8, "stalls": 0 },
+  "startup": { "timeMs": 842, "prewarmed": false }
+}
+```
+
+- `frames` is `null` unless something is monitoring frames at that moment: a mounted `DiagnosticsOverlay`, `useFps` or `useFrameStats`. Every value in it covers the last second only, so `droppedFrames` and `stalls` are not running totals (those are `droppedFrameCount` and `stallCount` in `useFrameStats`).
+- `startup.timeMs` is `null` until `getStartupTime()` has been called, for example by the overlay or `useStartupTime`. Taking a snapshot never records the startup time itself.
+- `cpuUsage` is averaged since the previous snapshot (since process start for the first one).
+- On iOS, sending free disk space off the device requires the `7D9E.1` reason in your app's privacy manifest (see [iOS privacy manifest](#ios-privacy-manifest)). To leave it out, pass `getDiagnosticsSnapshot({ metrics: { disk: false } })`.
 
 ## API
 
@@ -317,6 +349,25 @@ const fps = useFps({ enabled: true });
 
 Returns the UI (native) frame rate as `number | null`. It updates about once per second and is `null` until the first reading. Native monitoring runs only while at least one mounted component uses the hook with `enabled: true`, and it is shared between them.
 
+#### `useFrameStats(options?)`
+
+```tsx
+const { fps, refreshRate, maxFrameMs, droppedFrameCount, stallCount } =
+  useFrameStats();
+```
+
+Detailed UI (native) frame statistics, updated about once per second. Shares the native monitor with `useFps`.
+
+| Field               | Type             | Description                                                                         |
+| ------------------- | ---------------- | ----------------------------------------------------------------------------------- |
+| `fps`               | `number \| null` | UI frames per second over the last second.                                          |
+| `refreshRate`       | `number \| null` | Frame rate the display ran at for your app, e.g. `60`, `90` or `120`.               |
+| `maxFrameMs`        | `number \| null` | Longest gap between two UI frames in the last second, in ms.                        |
+| `droppedFrameCount` | `number`         | Running total of display refreshes with no new frame from your app since the hook started. |
+| `stallCount`        | `number`         | Running total of UI frame gaps of 100 ms or more since the hook started.            |
+
+Fields ending in `Count` are running totals; the others cover the last second. The values are `null` until the first reading. `refreshRate` follows adaptive displays as they switch rates. On iOS it also reflects the ProMotion opt-in and Low Power Mode.
+
 #### `useJsFps(options?)`
 
 ```tsx
@@ -345,14 +396,27 @@ Returns the startup time in ms (see `getStartupTime`) measured when the componen
 | `getBatteryState()`       | `'charging' \| 'full' \| 'unplugged' \| 'unknown'`              | On Android, plugged in but not charging (e.g. a charge limit) is reported as `'charging'`, as on iOS.                         |
 | `isLowPowerModeEnabled()` | `boolean`                                                       | iOS Low Power Mode or Android Battery Saver.                                                                                  |
 | `getMemoryUsage()`        | `number`                                                        | Bytes used by the app process. iOS: physical footprint (what Xcode shows). Android: total PSS.                                |
-| `getCpuUsage()`           | `number`                                                        | Percent of one core, so it can exceed 100 on multi-core devices. iOS: current usage. Android: average since the previous call. |
+| `getCpuUsage()`           | `number`                                                        | Percent of one core, so it can exceed 100 on multi-core devices. Average since the previous call, or since process start on the first call. All callers share one averaging window; use `createCpuSampler()` for your own. |
+| `createCpuSampler()`      | `() => number`                                                  | Returns a CPU reader with its own averaging window, so it doesn't shorten anyone else's readings. Same units as `getCpuUsage`. |
 | `getThermalState()`       | `'nominal' \| 'fair' \| 'serious' \| 'critical' \| 'unknown'`   | `'unknown'` below Android 10 (API 29).                                                                                        |
 | `getFreeDiskStorage()`    | `number`                                                        | Bytes available to the app. On iOS this includes purgeable space the system can free on demand.                               |
-| `getStartupTime()`        | `number`                                                        | Ms from process start to the first call; later calls return the same value. iOS pre-warming can make it larger than what the user saw. |
+| `getStartupTime()`        | `number`                                                        | Ms from process start to the first call; later calls return the same value. If `wasPrewarmed()` is `true`, it includes time before the user opened the app. |
+| `wasPrewarmed()`          | `boolean`                                                       | `true` when iOS launched the process ahead of time (pre-warming), so the startup time isn't a real launch time. Always `false` on Android. |
+| `getDiagnosticsSnapshot(options?)` | `DiagnosticsSnapshot`                                  | Every value plus device and app details. See [Attaching diagnostics to bug reports](#attaching-diagnostics-to-bug-reports). `options.metrics` leaves out metrics, as in `useDiagnostics`. |
 
 ### Types
 
-`BatteryState`, `ThermalState`, `Diagnostics`, `DiagnosticsMetric`, `UseDiagnosticsOptions`, `UseFpsOptions`, `JsFps`, `UseJsFpsOptions`, `DiagnosticsOverlayProps` and `DiagnosticsOverlayPosition` are exported for use in your own code.
+`BatteryState`, `ThermalState`, `Diagnostics`, `DiagnosticsMetric`, `UseDiagnosticsOptions`, `UseFpsOptions`, `FrameStats`, `UseFrameStatsOptions`, `JsFps`, `UseJsFpsOptions`, `CpuSampler`, `DiagnosticsSnapshot`, `DiagnosticsSnapshotOptions`, `DiagnosticsOverlayProps` and `DiagnosticsOverlayPosition` are exported for use in your own code.
+
+## Upgrading from 0.1
+
+Rebuild your app after upgrading, because the native code changed. The JS API is backwards compatible, but some values behave differently:
+
+- **CPU on iOS** is now averaged since the previous read, as on Android, instead of an instant reading. The two platforms now report comparable numbers.
+- **CPU readings no longer interfere with each other.** In 0.1 on Android, each call reset the window for every other caller.
+- **FPS colours** are relative to the display's refresh rate. On a 60 Hz screen, green now starts at 54 fps instead of 55.
+
+> **Don't ship 0.2 as an over-the-air update.** CodePush, EAS Update and similar tools only replace the JS bundle. The 0.2 JS calls native methods and events (`getProcessCpuTime`, `onFrameStats`) that a 0.1 build doesn't have, so an app built with 0.1 would crash when it receives the update. Release 0.2 in a new store build, and only send OTA updates that use 0.2 to builds that already include it.
 
 ## Contributing
 

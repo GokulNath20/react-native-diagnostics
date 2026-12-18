@@ -35,7 +35,7 @@ describe('synchronous getters', () => {
     native.getBatteryLevel.mockReturnValue(-1);
     native.getBatteryState.mockReturnValue('unknown');
     native.getThermalState.mockReturnValue('unknown');
-    native.getCpuUsage.mockReturnValue(-1);
+    native.getProcessCpuTime.mockReturnValue(-1);
     native.getFreeDiskStorage.mockReturnValue(-1);
 
     expect(getBatteryLevel()).toBe(-1);

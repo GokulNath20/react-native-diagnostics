@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import NativeDiagnostics from './NativeNativeDiagnostics';
 
 let startupTimeMs: number | null = null;
+let prewarmed: boolean | null = null;
 
 /**
  * Time from process start until the first call, in ms. Call it once your app
@@ -9,13 +10,30 @@ let startupTimeMs: number | null = null;
  * same value. -1 if unknown.
  *
  * iOS may pre-warm an app process before the user launches it, which makes
- * the value larger than what the user experienced.
+ * the value larger than what the user experienced. Check wasPrewarmed().
  */
 export function getStartupTime(): number {
   if (startupTimeMs === null) {
     startupTimeMs = NativeDiagnostics.getProcessUptime();
   }
   return startupTimeMs;
+}
+
+/** The startup time if it has been measured, without measuring it. */
+export function peekStartupTime(): number | null {
+  return startupTimeMs;
+}
+
+/**
+ * True when iOS launched this process ahead of time (pre-warming), so
+ * getStartupTime() includes time before the user opened the app and should
+ * not be used as a launch time. Always false on Android.
+ */
+export function wasPrewarmed(): boolean {
+  if (prewarmed === null) {
+    prewarmed = NativeDiagnostics.wasPrewarmed();
+  }
+  return prewarmed;
 }
 
 /**

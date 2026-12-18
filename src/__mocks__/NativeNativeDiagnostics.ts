@@ -4,9 +4,14 @@ import { jest } from '@jest/globals';
 // jest.mock('../NativeNativeDiagnostics') and reach the helpers below through
 // jest.requireMock, so they share this instance with the code under test.
 
-type FpsListener = (fps: number) => void;
+import type {
+  NativeDeviceInfo,
+  NativeFrameStats,
+} from '../NativeNativeDiagnostics';
 
-const fpsListeners = new Set<FpsListener>();
+type FrameStatsListener = (stats: NativeFrameStats) => void;
+
+const fpsListeners = new Set<FrameStatsListener>();
 
 const NativeDiagnostics = {
   getBatteryLevel: jest.fn<() => number>(),
@@ -15,11 +20,14 @@ const NativeDiagnostics = {
   getMemoryUsage: jest.fn<() => number>(),
   getFreeDiskStorage: jest.fn<() => number>(),
   getProcessUptime: jest.fn<() => number>(),
+  getProcessCpuTime: jest.fn<() => number>(),
+  wasPrewarmed: jest.fn<() => boolean>(),
+  getRefreshRate: jest.fn<() => number>(),
+  getDeviceInfo: jest.fn<() => NativeDeviceInfo>(),
   getThermalState: jest.fn<() => string>(),
-  getCpuUsage: jest.fn<() => number>(),
   startFpsMonitoring: jest.fn<() => void>(),
   stopFpsMonitoring: jest.fn<() => void>(),
-  onFpsUpdate: jest.fn((listener: FpsListener) => {
+  onFrameStats: jest.fn((listener: FrameStatsListener) => {
     fpsListeners.add(listener);
     return {
       remove: () => {
@@ -37,7 +45,19 @@ export const DEFAULTS = {
   freeDiskStorage: 8_000_000_000,
   processUptime: 1234,
   thermalState: 'nominal',
+  // 12.5% of one core over the 1234 ms process uptime.
+  processCpuTime: 154.25,
   cpuUsage: 12.5,
+  prewarmed: false,
+  refreshRate: 60,
+  deviceInfo: {
+    model: 'iPhone16,1',
+    manufacturer: 'Apple',
+    osVersion: '26.1',
+    appVersion: '1.4.0',
+    buildNumber: '42',
+    bundleId: 'com.example.app',
+  } satisfies NativeDeviceInfo,
 };
 
 /** Clears calls, queued return values and FPS listeners; restores defaults. */
@@ -66,13 +86,37 @@ export function resetNativeMock() {
   NativeDiagnostics.getThermalState
     .mockReset()
     .mockReturnValue(DEFAULTS.thermalState);
-  NativeDiagnostics.getCpuUsage.mockReset().mockReturnValue(DEFAULTS.cpuUsage);
+  NativeDiagnostics.getProcessCpuTime
+    .mockReset()
+    .mockReturnValue(DEFAULTS.processCpuTime);
+  NativeDiagnostics.wasPrewarmed
+    .mockReset()
+    .mockReturnValue(DEFAULTS.prewarmed);
+  NativeDiagnostics.getRefreshRate
+    .mockReset()
+    .mockReturnValue(DEFAULTS.refreshRate);
+  NativeDiagnostics.getDeviceInfo
+    .mockReset()
+    .mockReturnValue(DEFAULTS.deviceInfo);
   fpsListeners.clear();
 }
 
-/** Simulates the native module emitting an onFpsUpdate event. */
+/** Simulates the native module emitting an onFrameStats event. */
+export function emitFrameStats(stats: Partial<NativeFrameStats> = {}) {
+  const full: NativeFrameStats = {
+    fps: 60,
+    refreshRate: 60,
+    maxFrameMs: 16.7,
+    droppedFrames: 0,
+    stalls: 0,
+    ...stats,
+  };
+  fpsListeners.forEach((listener) => listener(full));
+}
+
+/** Emits a smooth window at the given FPS on a 60 Hz display. */
 export function emitFps(fps: number) {
-  fpsListeners.forEach((listener) => listener(fps));
+  emitFrameStats({ fps });
 }
 
 export function fpsListenerCount() {

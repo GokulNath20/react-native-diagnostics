@@ -51,7 +51,7 @@ describe('useDiagnostics', () => {
       freeDiskStorage: mock.DEFAULTS.freeDiskStorage,
     });
     // Once each: the mount effect must not repeat the initial read.
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(1);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(1);
     expect(native.getMemoryUsage).toHaveBeenCalledTimes(1);
   });
 
@@ -59,11 +59,11 @@ describe('useDiagnostics', () => {
     await renderDiagnostics();
 
     await advance(2_000);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(2);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(2);
     expect(native.getMemoryUsage).toHaveBeenCalledTimes(1);
 
     await advance(3_000); // t = 5s
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(3);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(3);
     expect(native.getMemoryUsage).toHaveBeenCalledTimes(2);
     expect(native.getBatteryLevel).toHaveBeenCalledTimes(1);
 
@@ -81,10 +81,13 @@ describe('useDiagnostics', () => {
   it('updates the returned values when polled', async () => {
     const { result } = await renderDiagnostics();
 
-    native.getCpuUsage.mockReturnValue(87);
+    // 1740 ms of CPU over the 2000 ms interval.
+    native.getProcessCpuTime.mockReturnValue(
+      mock.DEFAULTS.processCpuTime + 1_740
+    );
     await advance(2_000);
 
-    expect(result.current.cpuUsage).toBe(87);
+    expect(result.current.cpuUsage).toBeCloseTo(87);
   });
 
   it('uses intervalMs for every metric without its own interval', async () => {
@@ -94,10 +97,10 @@ describe('useDiagnostics', () => {
     expect(native.getMemoryUsage).toHaveBeenCalledTimes(2);
     expect(native.getBatteryLevel).toHaveBeenCalledTimes(2);
     expect(native.getFreeDiskStorage).toHaveBeenCalledTimes(2);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(1);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(1);
 
     await advance(9_000);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(2);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(2);
   });
 
   it('skips metrics that are turned off', async () => {
@@ -133,28 +136,28 @@ describe('useDiagnostics', () => {
     await rerender({ enabled: true });
 
     expect(result.current.cpuUsage).toBe(mock.DEFAULTS.cpuUsage);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(1);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the last values while paused', async () => {
     const { result, rerender } = await renderDiagnostics();
 
     await rerender({ enabled: false });
-    native.getCpuUsage.mockReturnValue(99);
+    native.getProcessCpuTime.mockReturnValue(99_999);
     await advance(10_000);
 
     expect(result.current.cpuUsage).toBe(mock.DEFAULTS.cpuUsage);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(1);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(1);
   });
 
   it('raises intervals below 250 ms to 250 ms', async () => {
     await renderDiagnostics({ cpuIntervalMs: 10 });
 
     await advance(249);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(1);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(1);
 
     await advance(1);
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(2);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(2);
   });
 
   it.each([NaN, Infinity, -Infinity])(
@@ -164,7 +167,7 @@ describe('useDiagnostics', () => {
 
       await advance(1_000);
 
-      expect(native.getCpuUsage).toHaveBeenCalledTimes(5);
+      expect(native.getProcessCpuTime).toHaveBeenCalledTimes(5);
     }
   );
 
@@ -174,7 +177,22 @@ describe('useDiagnostics', () => {
     await rerender({ cpuIntervalMs: 1_000 });
     await advance(1_000);
 
-    expect(native.getCpuUsage).toHaveBeenCalledTimes(2);
+    expect(native.getProcessCpuTime).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives each hook its own CPU averaging window', async () => {
+    native.getProcessCpuTime.mockReturnValue(1_000);
+    const first = await renderDiagnostics({ cpuIntervalMs: 1_000 });
+    await advance(500);
+    // A second reader mid-interval used to reset the shared native window.
+    native.getProcessCpuTime.mockReturnValue(1_250);
+    await renderDiagnostics({ cpuIntervalMs: 1_000 });
+
+    native.getProcessCpuTime.mockReturnValue(1_500);
+    await advance(500);
+
+    // 500 ms of CPU over the first hook's full 1000 ms interval.
+    expect(first.result.current.cpuUsage).toBeCloseTo(50);
   });
 
   it('stops polling on unmount', async () => {

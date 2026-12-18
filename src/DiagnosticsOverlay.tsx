@@ -13,9 +13,9 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { useFps } from './fps';
+import { useFrameStats } from './fps';
 import { useJsFps } from './jsFps';
-import { useStartupTime } from './startup';
+import { useStartupTime, wasPrewarmed } from './startup';
 import {
   batteryLevelOf,
   cpuLevel,
@@ -25,8 +25,10 @@ import {
   formatDuration,
   formatFps,
   fpsLevel,
+  frameLevel,
   thermalLevel,
   worstLevel,
+  DEFAULT_REFRESH_RATE,
   PLACEHOLDER,
   type Level,
 } from './overlayFormat';
@@ -135,9 +137,15 @@ function Overlay({
   style,
 }: Omit<DiagnosticsOverlayProps, 'enabled'>) {
   const diagnostics = useDiagnostics(options);
-  const uiFps = useFps();
+  const uiFrames = useFrameStats();
+  const uiFps = uiFrames.fps;
   const jsFps = useJsFps();
   const startupTime = useStartupTime();
+  // UI frames are rated against the display's real refresh rate. JS frames
+  // are rated against at most 60: a JS thread keeping up at 60 fps is
+  // healthy even on a 120 Hz screen.
+  const uiTarget = uiFrames.refreshRate ?? DEFAULT_REFRESH_RATE;
+  const jsTarget = Math.min(uiTarget, DEFAULT_REFRESH_RATE);
   const uiHistory = useHistory(uiFps);
   const jsHistory = useHistory(jsFps.fps);
   const [collapsed, setCollapsed] = useState(initiallyCollapsed);
@@ -153,12 +161,14 @@ function Overlay({
     options?.metrics?.[metric] !== false;
 
   const levels = {
-    ui: fpsLevel(uiFps),
-    js: fpsLevel(jsFps.fps),
+    ui: fpsLevel(uiFps, uiTarget),
+    js: fpsLevel(jsFps.fps, jsTarget),
     cpu: cpuLevel(diagnostics.cpuUsage),
     thermal: thermalLevel(diagnostics.thermalState),
     battery: batteryLevelOf(diagnostics.batteryLevel),
-    frame: frameLevel(jsFps.maxFrameMs),
+    uiFrame: frameLevel(uiFrames.maxFrameMs, uiTarget),
+    uiStalls: (uiFrames.stallCount > 0 ? 'warn' : 'good') as Level,
+    frame: frameLevel(jsFps.maxFrameMs, jsTarget),
     stalls: (jsFps.stallCount > 0 ? 'warn' : 'good') as Level,
   };
   const status = worstLevel([levels.ui, levels.js, levels.cpu, levels.thermal]);
@@ -218,9 +228,19 @@ function Overlay({
             </Pressable>
 
             <View style={styles.fpsRow}>
-              <FpsBlock label="UI FPS" value={uiFps} history={uiHistory} />
+              <FpsBlock
+                label="UI FPS"
+                value={uiFps}
+                history={uiHistory}
+                target={uiTarget}
+              />
               <View style={styles.fpsDivider} />
-              <FpsBlock label="JS FPS" value={jsFps.fps} history={jsHistory} />
+              <FpsBlock
+                label="JS FPS"
+                value={jsFps.fps}
+                history={jsHistory}
+                target={jsTarget}
+              />
             </View>
 
             <View style={styles.grid}>
@@ -238,12 +258,18 @@ function Overlay({
                 />
               )}
               <Cell
+                label="UI frame"
+                value={formatFrameMs(uiFrames.maxFrameMs)}
+                level={levels.uiFrame}
+              />
+              <Cell
+                label="UI stalls"
+                value={String(uiFrames.stallCount)}
+                level={levels.uiStalls}
+              />
+              <Cell
                 label="JS frame"
-                value={
-                  jsFps.maxFrameMs === null
-                    ? PLACEHOLDER
-                    : `${Math.round(jsFps.maxFrameMs)} ms`
-                }
+                value={formatFrameMs(jsFps.maxFrameMs)}
                 level={levels.frame}
               />
               <Cell
@@ -287,7 +313,14 @@ function Overlay({
                   value={formatBytes(diagnostics.freeDiskStorage)}
                 />
               )}
-              <Cell label="Startup" value={formatDuration(startupTime)} />
+              <Cell
+                label="Startup"
+                // A pre-warmed launch includes time before the user opened
+                // the app, so the number would be misleading.
+                value={
+                  wasPrewarmed() ? 'prewarmed' : formatDuration(startupTime)
+                }
+              />
             </View>
           </>
         )}
@@ -296,15 +329,8 @@ function Overlay({
   );
 }
 
-function frameLevel(ms: number | null): Level {
-  if (ms === null) {
-    return 'neutral';
-  }
-  if (ms >= 100) {
-    return 'bad';
-  }
-  // Two frames at 60 Hz.
-  return ms > 34 ? 'warn' : 'good';
+function formatFrameMs(ms: number | null): string {
+  return ms === null ? PLACEHOLDER : `${Math.round(ms)} ms`;
 }
 
 function batteryText(level: number | null, state: string | null): string {
@@ -323,27 +349,28 @@ function FpsBlock({
   label,
   value,
   history,
+  target,
 }: {
   label: string;
   value: number | null;
   history: number[];
+  target: number;
 }) {
-  const level = fpsLevel(value);
+  const level = fpsLevel(value, target);
   return (
     <View style={styles.fpsBlock}>
       <Text style={styles.label}>{label}</Text>
       <Text style={[styles.fpsValue, { color: COLORS[level] }]}>
         {formatFps(value)}
       </Text>
-      <Sparkline values={history} />
+      <Sparkline values={history} target={target} />
     </View>
   );
 }
 
-function Sparkline({ values }: { values: number[] }) {
-  // Scale to at least 60 so a steady 60 fps fills the chart; 120 Hz screens
-  // scale up automatically.
-  const max = Math.max(60, ...values);
+function Sparkline({ values, target }: { values: number[]; target: number }) {
+  // Scale to the target rate so a steady full frame rate fills the chart.
+  const max = Math.max(target, ...values);
   const empty = HISTORY_LENGTH - values.length;
 
   return (
@@ -358,7 +385,7 @@ function Sparkline({ values }: { values: number[] }) {
                   styles.bar,
                   {
                     height: `${Math.max(6, (value / max) * 100)}%`,
-                    backgroundColor: COLORS[fpsLevel(value)],
+                    backgroundColor: COLORS[fpsLevel(value, target)],
                   },
                 ]}
               />
