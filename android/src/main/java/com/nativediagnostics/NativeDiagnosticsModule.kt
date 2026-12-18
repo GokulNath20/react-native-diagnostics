@@ -1,5 +1,6 @@
 package com.nativediagnostics
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -34,64 +35,138 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
   private var fpsRunning = false
   private var windowStartNanos = 0L
   private var lastFrameNanos = 0L
-  private var frameIntervalNanos = 0L
-  private var windowRefreshRate = 0.0
+  // Vsync interval of the previous frame, used to count dropped frames.
+  private var expectedIntervalNanos = 0L
+  private var windowIntervalSumNanos = 0L
   private var windowFrames = 0
   private var windowMaxFrameNanos = 0L
   private var windowDropped = 0L
   private var windowStalls = 0
+
+  // Below Android 13 there's no per-frame vsync interval, so it comes from
+  // the display's current mode, updated whenever the display changes mode.
+  private var displayIntervalNanos = intervalOf(DEFAULT_REFRESH_RATE)
+  private var displayListenerRegistered = false
+  // A Choreographer.VsyncCallback on Android 13+. Typed Any so this class
+  // still loads on older versions, which don't have that interface.
+  private var vsyncCallback: Any? = null
+
+  private val displayListener = object : DisplayManager.DisplayListener {
+    override fun onDisplayChanged(displayId: Int) {
+      if (displayId == Display.DEFAULT_DISPLAY) {
+        displayIntervalNanos = intervalOf(getRefreshRate())
+      }
+    }
+
+    override fun onDisplayAdded(displayId: Int) {}
+
+    override fun onDisplayRemoved(displayId: Int) {}
+  }
 
   private val frameCallback = object : Choreographer.FrameCallback {
     override fun doFrame(frameTimeNanos: Long) {
       if (!fpsRunning) {
         return
       }
-
-      if (windowStartNanos == 0L) {
-        startWindow(frameTimeNanos)
-      } else {
-        val frameNanos = frameTimeNanos - lastFrameNanos
-        windowFrames++
-        windowMaxFrameNanos = max(windowMaxFrameNanos, frameNanos)
-        // A frame that took 2.6 intervals means about two vsyncs went by
-        // without a new frame.
-        val intervals = (frameNanos.toDouble() / frameIntervalNanos).roundToLong()
-        windowDropped += max(0L, intervals - 1)
-        if (frameNanos >= STALL_THRESHOLD_NANOS) {
-          windowStalls++
-        }
-        lastFrameNanos = frameTimeNanos
-
-        val elapsedNanos = frameTimeNanos - windowStartNanos
-        if (elapsedNanos >= 1_000_000_000L) {
-          val stats = Arguments.createMap().apply {
-            putDouble("fps", windowFrames * 1_000_000_000.0 / elapsedNanos)
-            putDouble("refreshRate", windowRefreshRate)
-            putDouble("maxFrameMs", windowMaxFrameNanos / 1_000_000.0)
-            putDouble("droppedFrames", windowDropped.toDouble())
-            putDouble("stalls", windowStalls.toDouble())
-          }
-          emitOnFrameStats(stats)
-          startWindow(frameTimeNanos)
-        }
-      }
-
+      onFrame(frameTimeNanos, displayIntervalNanos)
       Choreographer.getInstance().postFrameCallback(this)
     }
   }
 
-  // Adaptive-refresh displays switch rates (e.g. 120 Hz while scrolling, 60
-  // when idle), so the rate is read again at the start of every window.
-  private fun startWindow(frameTimeNanos: Long) {
-    windowRefreshRate = getRefreshRate()
-    frameIntervalNanos = (1_000_000_000.0 / windowRefreshRate).toLong()
+  // Android 13+: each vsync reports when the next frames are due, so the
+  // interval reflects the rate the app is really getting, including adaptive
+  // and variable refresh displays that run below their mode's rate.
+  @TargetApi(Build.VERSION_CODES.TIRAMISU)
+  private inner class VsyncReader : Choreographer.VsyncCallback {
+    override fun onVsync(data: Choreographer.FrameData) {
+      if (!fpsRunning) {
+        return
+      }
+      val timelines = data.frameTimelines
+      val measured = if (timelines.size >= 2) {
+        timelines[1].expectedPresentationTimeNanos -
+          timelines[0].expectedPresentationTimeNanos
+      } else {
+        0L
+      }
+      onFrame(data.frameTimeNanos, if (measured > 0L) measured else displayIntervalNanos)
+      Choreographer.getInstance().postVsyncCallback(this)
+    }
+  }
+
+  private fun onFrame(frameTimeNanos: Long, intervalNanos: Long) {
+    if (windowStartNanos == 0L) {
+      startWindow(frameTimeNanos, intervalNanos)
+      return
+    }
+
+    val frameNanos = frameTimeNanos - lastFrameNanos
+    windowFrames++
+    windowMaxFrameNanos = max(windowMaxFrameNanos, frameNanos)
+    if (expectedIntervalNanos > 0L) {
+      // A frame that took 2.6 intervals means about two vsyncs went by
+      // without a new frame.
+      val intervals = (frameNanos.toDouble() / expectedIntervalNanos).roundToLong()
+      windowDropped += max(0L, intervals - 1)
+    }
+    if (frameNanos >= STALL_THRESHOLD_NANOS) {
+      windowStalls++
+    }
+    expectedIntervalNanos = intervalNanos
+    windowIntervalSumNanos += intervalNanos
+    lastFrameNanos = frameTimeNanos
+
+    val elapsedNanos = frameTimeNanos - windowStartNanos
+    if (elapsedNanos >= 1_000_000_000L) {
+      val averageInterval = windowIntervalSumNanos.toDouble() / windowFrames
+      val refreshRate =
+        if (averageInterval > 0) (1_000_000_000.0 / averageInterval).roundToLong().toDouble()
+        else DEFAULT_REFRESH_RATE
+      val stats = Arguments.createMap().apply {
+        putDouble("fps", windowFrames * 1_000_000_000.0 / elapsedNanos)
+        putDouble("refreshRate", refreshRate)
+        putDouble("maxFrameMs", windowMaxFrameNanos / 1_000_000.0)
+        putDouble("droppedFrames", windowDropped.toDouble())
+        putDouble("stalls", windowStalls.toDouble())
+      }
+      emitOnFrameStats(stats)
+      startWindow(frameTimeNanos, intervalNanos)
+    }
+  }
+
+  private fun startWindow(frameTimeNanos: Long, intervalNanos: Long) {
     windowStartNanos = frameTimeNanos
     lastFrameNanos = frameTimeNanos
+    expectedIntervalNanos = intervalNanos
+    windowIntervalSumNanos = 0L
     windowFrames = 0
     windowMaxFrameNanos = 0L
     windowDropped = 0L
     windowStalls = 0
   }
+
+  // Must run on the UI thread.
+  private fun postNextFrame() {
+    val choreographer = Choreographer.getInstance()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val reader = (vsyncCallback as? VsyncReader) ?: VsyncReader().also { vsyncCallback = it }
+      choreographer.postVsyncCallback(reader)
+    } else {
+      choreographer.postFrameCallback(frameCallback)
+    }
+  }
+
+  // Must run on the UI thread.
+  private fun removeFrameCallbacks() {
+    val choreographer = Choreographer.getInstance()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      (vsyncCallback as? VsyncReader)?.let { choreographer.removeVsyncCallback(it) }
+    }
+    choreographer.removeFrameCallback(frameCallback)
+  }
+
+  private fun displayManager(): DisplayManager =
+    reactApplicationContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
   override fun getBatteryLevel(): Double {
     val batteryManager =
@@ -147,9 +222,7 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
   override fun wasPrewarmed(): Boolean = false
 
   override fun getRefreshRate(): Double {
-    val displayManager =
-      reactApplicationContext.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-    val rate = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
+    val rate = displayManager().getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
     return if (rate > 0f) rate.toDouble() else DEFAULT_REFRESH_RATE
   }
 
@@ -218,14 +291,27 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
       }
       fpsRunning = true
       windowStartNanos = 0L
-      Choreographer.getInstance().postFrameCallback(frameCallback)
+      displayIntervalNanos = intervalOf(getRefreshRate())
+      if (!displayListenerRegistered) {
+        // A null handler delivers changes on this (the UI) thread.
+        displayManager().registerDisplayListener(displayListener, null)
+        displayListenerRegistered = true
+      }
+      postNextFrame()
     }
   }
 
   override fun stopFpsMonitoring() {
-    UiThreadUtil.runOnUiThread {
-      fpsRunning = false
-      Choreographer.getInstance().removeFrameCallback(frameCallback)
+    UiThreadUtil.runOnUiThread { stopFrameMonitoring() }
+  }
+
+  // Must run on the UI thread.
+  private fun stopFrameMonitoring() {
+    fpsRunning = false
+    removeFrameCallbacks()
+    if (displayListenerRegistered) {
+      displayManager().unregisterDisplayListener(displayListener)
+      displayListenerRegistered = false
     }
   }
 
@@ -244,10 +330,7 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
   // useFps cleanup never runs.
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
-    UiThreadUtil.runOnUiThread {
-      fpsRunning = false
-      Choreographer.getInstance().removeFrameCallback(frameCallback)
-    }
+    UiThreadUtil.runOnUiThread { stopFrameMonitoring() }
     super.invalidate()
   }
 
@@ -256,5 +339,8 @@ class NativeDiagnosticsModule(reactContext: ReactApplicationContext) :
     private const val DEFAULT_REFRESH_RATE = 60.0
     // Matches the JS stall threshold in jsFps.ts.
     private const val STALL_THRESHOLD_NANOS = 100_000_000L
+
+    private fun intervalOf(refreshRate: Double): Long =
+      (1_000_000_000.0 / refreshRate).toLong()
   }
 }
