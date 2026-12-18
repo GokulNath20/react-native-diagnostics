@@ -412,10 +412,11 @@ Returns the startup time in ms (see `getStartupTime`) measured when the componen
 
 Rebuild your app after upgrading, because the native code changed. The JS API is backwards compatible, but some values behave differently:
 
-
 - **CPU on iOS** is now averaged since the previous read, as on Android, instead of an instant reading. The two platforms now report comparable numbers.
 - **CPU readings no longer interfere with each other.** In 0.1 on Android, each call reset the window for every other caller.
 - **FPS colours** are relative to the display's refresh rate. On a 60 Hz screen, green now starts at 54 fps instead of 55.
+
+> **Don't ship 0.2 as an over-the-air update.** CodePush, EAS Update and similar tools only replace the JS bundle. The 0.2 JS calls native methods and events (`getProcessCpuTime`, `onFrameStats`) that a 0.1 build doesn't have, so an app built with 0.1 would crash when it receives the update. Release 0.2 in a new store build, and only send OTA updates that use 0.2 to builds that already include it.
 
 ## Contributing
 
