@@ -79,7 +79,7 @@ describe('getDiagnosticsSnapshot', () => {
     expect(native.getDeviceInfo).not.toHaveBeenCalled();
   });
 
-  it.failing('is not affected by edits to an earlier snapshot', () => {
+  it('is not affected by edits to an earlier snapshot', () => {
     const first = getDiagnosticsSnapshot();
     const { bundleId } = first.app;
     first.app.bundleId = '[redacted]';

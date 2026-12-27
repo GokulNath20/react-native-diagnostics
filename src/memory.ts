@@ -1,6 +1,6 @@
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
 
-/** Memory used by this app process, in bytes. */
+/** Memory used by this app process, in bytes. -1 if unknown. */
 export function getMemoryUsage(): number {
-  return NativeDiagnostics.getMemoryUsage();
+  return callNative((native) => native.getMemoryUsage(), -1);
 }

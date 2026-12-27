@@ -194,7 +194,7 @@ describe('DiagnosticsOverlay', () => {
     expect(screen.getByTestId('diagnostics-overlay-pill')).toBeTruthy();
   });
 
-  it.failing('keeps the app on screen when a native read throws', async () => {
+  it('keeps the app on screen when a native read throws', async () => {
     native.getFreeDiskStorage.mockImplementation(() => {
       throw new Error('native read failed');
     });
@@ -209,38 +209,32 @@ describe('DiagnosticsOverlay', () => {
     expect(screen.getByText('Host app')).toBeTruthy();
   });
 
-  it.failing(
-    'leaves a metric that was turned off out of the status dot',
-    async () => {
-      // 1111 ms of CPU in 1234 ms of uptime: 90%, rated bad.
-      native.getProcessCpuTime.mockReturnValue(1_111);
-      const { rerender } = await render(<DiagnosticsOverlay />);
-      expect(statusDotColor()).toBe('#F87171');
+  it('leaves a metric that was turned off out of the status dot', async () => {
+    // 1111 ms of CPU in 1234 ms of uptime: 90%, rated bad.
+    native.getProcessCpuTime.mockReturnValue(1_111);
+    const { rerender } = await render(<DiagnosticsOverlay />);
+    expect(statusDotColor()).toBe('#F87171');
 
-      await rerender(
-        <DiagnosticsOverlay options={{ metrics: { cpu: false } }} />
-      );
+    await rerender(
+      <DiagnosticsOverlay options={{ metrics: { cpu: false } }} />
+    );
 
-      expect(screen.queryByText('CPU')).toBeNull();
-      expect(statusDotColor()).toBe('#34D399');
-    }
-  );
+    expect(screen.queryByText('CPU')).toBeNull();
+    expect(statusDotColor()).toBe('#34D399');
+  });
 
-  it.failing(
-    'stays under the finger when it resizes during a drag',
-    async () => {
-      await render(<DiagnosticsOverlay initiallyCollapsed />);
-      await layoutPanel(150, 30);
+  it('stays under the finger when it resizes during a drag', async () => {
+    await render(<DiagnosticsOverlay initiallyCollapsed />);
+    await layoutPanel(150, 30);
 
-      await act(() => panelProps().onResponderGrant(touchAt(600, 100, 1)));
-      await act(() => panelProps().onResponderMove(touchAt(500, 200, 2)));
-      const held = await panelPosition();
-      // The pill got wider, e.g. from "99.9 MB" to "100.4 MB".
-      await layoutPanel(158, 30);
+    await act(() => panelProps().onResponderGrant(touchAt(600, 100, 1)));
+    await act(() => panelProps().onResponderMove(touchAt(500, 200, 2)));
+    const held = await panelPosition();
+    // The pill got wider, e.g. from "99.9 MB" to "100.4 MB".
+    await layoutPanel(158, 30);
 
-      expect(await panelPosition()).toEqual(held);
-    }
-  );
+    expect(await panelPosition()).toEqual(held);
+  });
 
   it('stops native monitoring when turned off', async () => {
     const { rerender } = await render(<DiagnosticsOverlay />);

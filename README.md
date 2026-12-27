@@ -212,9 +212,9 @@ function Diagnostics() {
 - Render it at the root of your app, after your navigator, not inside a screen or a `ScrollView`.
 - React Native's `Modal` and native modal screens (for example native-stack modals on iOS) are drawn above the overlay, because it lives inside your React tree.
 
-**The app shows "'NativeDiagnostics' could not be found".**
+**The console warns that "the native module isn't in this build".**
 
-The native code isn't in your build yet. Run `pod install` in `ios/` and rebuild the app; a JS reload isn't enough. The library needs the New Architecture and doesn't work in Expo Go.
+The native code isn't in your build yet. Your app keeps running, but every native value is unknown (`-1`, `'unknown'` or `false`) and UI FPS has no reading. The warning appears once, in development only, the first time the library needs the native code. To fix it, run `pod install` in `ios/` and rebuild the app; a JS reload isn't enough. The library needs the New Architecture and doesn't work in Expo Go.
 
 **The panel covers my header or sits under the notch.**
 
@@ -277,7 +277,7 @@ Sentry.setContext('diagnostics', getDiagnosticsSnapshot());
 
 ## API
 
-All functions are synchronous. Where a value can't be read, they return `-1` for numbers or `'unknown'` for strings instead of throwing.
+All functions are synchronous. Where a value can't be read, they return `-1` for numbers, `'unknown'` for strings or `false` for booleans instead of throwing.
 
 ### Components
 

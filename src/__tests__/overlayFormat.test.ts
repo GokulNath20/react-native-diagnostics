@@ -28,7 +28,7 @@ describe('formatBytes', () => {
     expect(formatBytes(bytes)).toBe(text);
   });
 
-  it.failing.each([
+  it.each([
     [MB - 1, '1.0 MB'],
     [100 * MB - 1, '100 MB'],
     [GB - 1, '1.0 GB'],
@@ -47,7 +47,7 @@ describe('formatDuration', () => {
     expect(formatDuration(1234)).toBe('1.23 s');
   });
 
-  it.failing('moves to seconds when the ms round up to 1000', () => {
+  it('moves to seconds when the ms round up to 1000', () => {
     expect(formatDuration(999.6)).toBe('1.00 s');
   });
 

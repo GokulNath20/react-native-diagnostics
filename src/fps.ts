@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import NativeDiagnostics, {
-  type NativeFrameStats,
-} from './NativeNativeDiagnostics';
+import { callNative } from './native';
+import type { NativeFrameStats } from './NativeNativeDiagnostics';
 
 // Native monitoring is shared, so only start it for the first user and only
 // stop it when the last one unmounts.
@@ -17,18 +16,25 @@ export function getLatestFrameStats(): NativeFrameStats | null {
   return latest;
 }
 
+function onFrameStats(listener: (stats: NativeFrameStats) => void) {
+  return callNative<{ remove(): void } | null>(
+    (native) => native.onFrameStats(listener),
+    null
+  );
+}
+
 function retainMonitoring() {
   if (activeUsers++ === 0) {
-    latestSubscription = NativeDiagnostics.onFrameStats((stats) => {
+    latestSubscription = onFrameStats((stats) => {
       latest = stats;
     });
-    NativeDiagnostics.startFpsMonitoring();
+    callNative((native) => native.startFpsMonitoring(), undefined);
   }
 }
 
 function releaseMonitoring() {
   if (--activeUsers === 0) {
-    NativeDiagnostics.stopFpsMonitoring();
+    callNative((native) => native.stopFpsMonitoring(), undefined);
     latestSubscription?.remove();
     latestSubscription = null;
     latest = null;
@@ -84,7 +90,7 @@ export function useFrameStats({
       return;
     }
 
-    const subscription = NativeDiagnostics.onFrameStats((window) => {
+    const subscription = onFrameStats((window) => {
       setStats((prev) => ({
         fps: window.fps,
         refreshRate: window.refreshRate,
@@ -96,7 +102,7 @@ export function useFrameStats({
     retainMonitoring();
 
     return () => {
-      subscription.remove();
+      subscription?.remove();
       releaseMonitoring();
     };
   }, [enabled]);

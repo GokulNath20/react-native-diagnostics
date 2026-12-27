@@ -1,4 +1,8 @@
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
+
+// Android counts CPU time in whole milliseconds, so over a shorter gap than
+// this the rounding alone would swing the result by more than 10%.
+const MIN_WINDOW_MS = 10;
 
 /**
  * Reads CPU usage as a percentage of one core, averaged since the previous
@@ -17,19 +21,19 @@ export function createCpuSampler(): CpuSampler {
   let lastUsage = -1;
 
   return () => {
-    const cpuMs = NativeDiagnostics.getProcessCpuTime();
+    const cpuMs = callNative((native) => native.getProcessCpuTime(), -1);
     const wallMs = performance.now();
     if (cpuMs < 0) {
       return -1;
     }
 
     if (last === null) {
-      const uptimeMs = NativeDiagnostics.getProcessUptime();
+      const uptimeMs = callNative((native) => native.getProcessUptime(), -1);
       lastUsage = uptimeMs > 0 ? (cpuMs * 100) / uptimeMs : -1;
     } else {
       const wallDelta = wallMs - last.wallMs;
-      if (wallDelta <= 0) {
-        // Called twice within the same millisecond: no new information.
+      if (wallDelta < MIN_WINDOW_MS) {
+        // Called again almost at once: too little time to measure.
         return lastUsage;
       }
       lastUsage = Math.max(0, ((cpuMs - last.cpuMs) * 100) / wallDelta);

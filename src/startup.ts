@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
 
 let startupTimeMs: number | null = null;
 let prewarmed: boolean | null = null;
@@ -14,7 +14,7 @@ let prewarmed: boolean | null = null;
  */
 export function getStartupTime(): number {
   if (startupTimeMs === null) {
-    startupTimeMs = NativeDiagnostics.getProcessUptime();
+    startupTimeMs = callNative((native) => native.getProcessUptime(), -1);
   }
   return startupTimeMs;
 }
@@ -31,7 +31,7 @@ export function peekStartupTime(): number | null {
  */
 export function wasPrewarmed(): boolean {
   if (prewarmed === null) {
-    prewarmed = NativeDiagnostics.wasPrewarmed();
+    prewarmed = callNative((native) => native.wasPrewarmed(), false);
   }
   return prewarmed;
 }

@@ -8,7 +8,8 @@ import { createCpuSampler } from './cpu';
 import { getFreeDiskStorage } from './disk';
 import { getLatestFrameStats } from './fps';
 import { getMemoryUsage } from './memory';
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
+import type { NativeDeviceInfo } from './NativeNativeDiagnostics';
 import { peekStartupTime, wasPrewarmed } from './startup';
 import { getThermalState } from './thermal';
 import type { Diagnostics, DiagnosticsMetric } from './useDiagnostics';
@@ -66,12 +67,24 @@ type StaticInfo = Omit<DiagnosticsSnapshot['device'], 'refreshRate'> & {
   app: DiagnosticsSnapshot['app'];
 };
 
+const UNKNOWN_DEVICE: NativeDeviceInfo = {
+  model: 'unknown',
+  manufacturer: 'unknown',
+  osVersion: 'unknown',
+  appVersion: 'unknown',
+  buildNumber: 'unknown',
+  bundleId: 'unknown',
+};
+
 // Device and app details can't change while the app runs.
 let staticInfo: StaticInfo | null = null;
 
 function readStaticInfo(): StaticInfo {
   if (staticInfo === null) {
-    const native = NativeDiagnostics.getDeviceInfo();
+    const native = callNative(
+      (module) => module.getDeviceInfo(),
+      UNKNOWN_DEVICE
+    );
     const rn = Platform.constants.reactNativeVersion;
     staticInfo = {
       platform: Platform.OS,
@@ -121,9 +134,10 @@ export function getDiagnosticsSnapshot(
     timestamp: new Date().toISOString(),
     device: {
       ...device,
-      refreshRate: NativeDiagnostics.getRefreshRate(),
+      refreshRate: callNative((native) => native.getRefreshRate(), -1),
     },
-    app,
+    // A copy, so editing a snapshot never changes the cached details.
+    app: { ...app },
     diagnostics: {
       batteryLevel: read('battery', getBatteryLevel),
       batteryState: read('battery', getBatteryState),

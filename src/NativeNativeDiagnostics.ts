@@ -46,4 +46,6 @@ export interface Spec extends TurboModule {
   readonly onFrameStats: CodegenTypes.EventEmitter<NativeFrameStats>;
 }
 
-export default TurboModuleRegistry.getEnforcing<Spec>('NativeDiagnostics');
+// Not getEnforcing: that throws on import when the app wasn't rebuilt. Call it
+// through callNative (native.ts), which handles the missing module.
+export default TurboModuleRegistry.get<Spec>('NativeDiagnostics');

@@ -42,8 +42,14 @@ export function useJsFps({ enabled = true }: UseJsFpsOptions = {}): JsFps {
     let frames = 0;
     let maxFrameMs = 0;
     let stalls = 0;
+    let inBackground = AppState.currentState === 'background';
 
     const onFrame = () => {
+      if (inBackground) {
+        frameId = requestAnimationFrame(onFrame);
+        return;
+      }
+
       const now = performance.now();
 
       if (windowStart === null) {
@@ -79,10 +85,21 @@ export function useJsFps({ enabled = true }: UseJsFpsOptions = {}): JsFps {
 
     frameId = requestAnimationFrame(onFrame);
 
-    // Frames stop while backgrounded; start a fresh window on return so the
-    // background period isn't reported as a stall.
+    // Frames stop while backgrounded, so end the window there and start a
+    // fresh one once active. On iOS frames resume before 'active' arrives;
+    // onFrame skips those, or the time away would look like a stall.
     const appStateSubscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
+        inBackground = false;
+      } else if (next === 'background') {
+        inBackground = true;
+        const windowStalls = stalls;
+        if (windowStalls > 0) {
+          setState((prev) => ({
+            ...prev,
+            stallCount: prev.stallCount + windowStalls,
+          }));
+        }
         windowStart = null;
         frames = 0;
         maxFrameMs = 0;
