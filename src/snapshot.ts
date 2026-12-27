@@ -51,7 +51,7 @@ export type DiagnosticsSnapshot = {
     stalls: number;
   } | null;
   startup: {
-    /** null if getStartupTime has not been called yet. */
+    /** null until getStartupTime has measured it. */
     timeMs: number | null;
     /** iOS pre-warming; when true, timeMs isn't a real launch time. */
     prewarmed: boolean;
@@ -81,12 +81,13 @@ let staticInfo: StaticInfo | null = null;
 
 function readStaticInfo(): StaticInfo {
   if (staticInfo === null) {
-    const native = callNative(
+    const read = callNative<NativeDeviceInfo | null>(
       (module) => module.getDeviceInfo(),
-      UNKNOWN_DEVICE
+      null
     );
+    const native = read ?? UNKNOWN_DEVICE;
     const rn = Platform.constants.reactNativeVersion;
-    staticInfo = {
+    const info: StaticInfo = {
       platform: Platform.OS,
       model: native.model,
       manufacturer: native.manufacturer,
@@ -102,6 +103,11 @@ function readStaticInfo(): StaticInfo {
         }`,
       },
     };
+    if (read === null) {
+      // Not stored, so the next snapshot tries again.
+      return info;
+    }
+    staticInfo = info;
   }
   return staticInfo;
 }
