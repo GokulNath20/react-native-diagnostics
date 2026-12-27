@@ -45,6 +45,14 @@ describe('synchronous getters', () => {
     expect(getFreeDiskStorage()).toBe(-1);
   });
 
+  it.failing('return -1 instead of throwing when native throws', () => {
+    native.getFreeDiskStorage.mockImplementation(() => {
+      throw new Error('native read failed');
+    });
+
+    expect(getFreeDiskStorage()).toBe(-1);
+  });
+
   it('read fresh values on every call', () => {
     native.getMemoryUsage.mockReturnValueOnce(1).mockReturnValueOnce(2);
 

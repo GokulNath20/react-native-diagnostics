@@ -28,6 +28,14 @@ describe('formatBytes', () => {
     expect(formatBytes(bytes)).toBe(text);
   });
 
+  it.failing.each([
+    [MB - 1, '1.0 MB'],
+    [100 * MB - 1, '100 MB'],
+    [GB - 1, '1.0 GB'],
+  ])('moves to the next unit when %p rounds up to %p', (bytes, text) => {
+    expect(formatBytes(bytes)).toBe(text);
+  });
+
   it.each([null, -1, NaN, Infinity])('shows a placeholder for %p', (bytes) => {
     expect(formatBytes(bytes)).toBe('--');
   });
@@ -37,6 +45,10 @@ describe('formatDuration', () => {
   it('uses ms below one second and seconds above', () => {
     expect(formatDuration(849.6)).toBe('850 ms');
     expect(formatDuration(1234)).toBe('1.23 s');
+  });
+
+  it.failing('moves to seconds when the ms round up to 1000', () => {
+    expect(formatDuration(999.6)).toBe('1.00 s');
   });
 
   it('shows a placeholder when unknown', () => {
