@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { DiagnosticsOverlay } from '../DiagnosticsOverlay';
 
 jest.mock('../NativeNativeDiagnostics');
@@ -23,6 +23,62 @@ function panelBackground() {
 
 function textColor(text: string) {
   return StyleSheet.flatten(screen.getByText(text).props.style).color;
+}
+
+function panelProps() {
+  return screen.getByTestId('diagnostics-overlay').props;
+}
+
+function statusDotColor() {
+  const dot = screen.getByTestId('diagnostics-overlay-header').children[0];
+  if (!dot || typeof dot === 'string') {
+    throw new Error('No status dot');
+  }
+  return StyleSheet.flatten(dot.props.style).backgroundColor;
+}
+
+async function layoutPanel(width: number, height: number) {
+  await act(() =>
+    panelProps().onLayout({ nativeEvent: { layout: { width, height } } })
+  );
+}
+
+let nextFps = 30;
+
+/** Re-renders with a new reading, so the animated position reaches the props. */
+async function panelPosition() {
+  await act(() => mock.emitFps(++nextFps));
+  return StyleSheet.flatten(panelProps().style).transform;
+}
+
+let lastTouch = { x: 600, y: 100 };
+
+/** A one-finger touch event in the shape PanResponder reads. */
+function touchAt(x: number, y: number, time: number) {
+  const previous = lastTouch;
+  lastTouch = { x, y };
+  return {
+    nativeEvent: { touches: [{}], changedTouches: [], pageX: x, pageY: y },
+    touchHistory: {
+      touchBank: [
+        {
+          touchActive: true,
+          startPageX: 600,
+          startPageY: 100,
+          startTimeStamp: 0,
+          currentPageX: x,
+          currentPageY: y,
+          currentTimeStamp: time,
+          previousPageX: previous.x,
+          previousPageY: previous.y,
+          previousTimeStamp: time - 1,
+        },
+      ],
+      numberActiveTouches: 1,
+      indexOfSingleActiveTouch: 0,
+      mostRecentTimeStamp: time,
+    },
+  };
 }
 
 describe('DiagnosticsOverlay', () => {
@@ -136,6 +192,48 @@ describe('DiagnosticsOverlay', () => {
     await render(<DiagnosticsOverlay initiallyCollapsed />);
 
     expect(screen.getByTestId('diagnostics-overlay-pill')).toBeTruthy();
+  });
+
+  it('keeps the app on screen when a native read throws', async () => {
+    native.getFreeDiskStorage.mockImplementation(() => {
+      throw new Error('native read failed');
+    });
+
+    await render(
+      <>
+        <Text>Host app</Text>
+        <DiagnosticsOverlay />
+      </>
+    );
+
+    expect(screen.getByText('Host app')).toBeTruthy();
+  });
+
+  it('leaves a metric that was turned off out of the status dot', async () => {
+    // 1111 ms of CPU in 1234 ms of uptime: 90%, rated bad.
+    native.getProcessCpuTime.mockReturnValue(1_111);
+    const { rerender } = await render(<DiagnosticsOverlay />);
+    expect(statusDotColor()).toBe('#F87171');
+
+    await rerender(
+      <DiagnosticsOverlay options={{ metrics: { cpu: false } }} />
+    );
+
+    expect(screen.queryByText('CPU')).toBeNull();
+    expect(statusDotColor()).toBe('#34D399');
+  });
+
+  it('stays under the finger when it resizes during a drag', async () => {
+    await render(<DiagnosticsOverlay initiallyCollapsed />);
+    await layoutPanel(150, 30);
+
+    await act(() => panelProps().onResponderGrant(touchAt(600, 100, 1)));
+    await act(() => panelProps().onResponderMove(touchAt(500, 200, 2)));
+    const held = await panelPosition();
+    // The pill got wider, e.g. from "99.9 MB" to "100.4 MB".
+    await layoutPanel(158, 30);
+
+    expect(await panelPosition()).toEqual(held);
   });
 
   it('stops native monitoring when turned off', async () => {

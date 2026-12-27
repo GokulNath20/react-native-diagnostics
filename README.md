@@ -212,9 +212,25 @@ function Diagnostics() {
 - Render it at the root of your app, after your navigator, not inside a screen or a `ScrollView`.
 - React Native's `Modal` and native modal screens (for example native-stack modals on iOS) are drawn above the overlay, because it lives inside your React tree.
 
-**The app shows "'NativeDiagnostics' could not be found".**
+**The console warns that "the native module isn't in this build".**
 
-The native code isn't in your build yet. Run `pod install` in `ios/` and rebuild the app; a JS reload isn't enough. The library needs the New Architecture and doesn't work in Expo Go.
+The native code isn't in your build yet. Your app keeps running, but every native value is unknown (`-1`, `'unknown'` or `false`) and UI FPS has no reading. The warning appears once, in development only, the first time the library needs the native code. To fix it, run `pod install` in `ios/` and rebuild the app; a JS reload isn't enough. The library needs the New Architecture and doesn't work in Expo Go.
+
+**Jest fails with "SyntaxError: Unexpected token 'export'".**
+
+The package ships as ES modules, which Jest has to transform. Add it to the list of packages your Jest config doesn't ignore:
+
+```js
+// jest.config.js
+module.exports = {
+  preset: '@react-native/jest-preset',
+  transformIgnorePatterns: [
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-diagnostics)/)',
+  ],
+};
+```
+
+If you already set `transformIgnorePatterns`, add `react-native-diagnostics` to your own list instead. Your tests then run without the native module, so values are unknown unless you mock them.
 
 **The panel covers my header or sits under the notch.**
 
@@ -271,13 +287,13 @@ Sentry.setContext('diagnostics', getDiagnosticsSnapshot());
 ```
 
 - `frames` is `null` unless something is monitoring frames at that moment: a mounted `DiagnosticsOverlay`, `useFps` or `useFrameStats`. Every value in it covers the last second only, so `droppedFrames` and `stalls` are not running totals (those are `droppedFrameCount` and `stallCount` in `useFrameStats`).
-- `startup.timeMs` is `null` until `getStartupTime()` has been called, for example by the overlay or `useStartupTime`. Taking a snapshot never records the startup time itself.
+- `startup.timeMs` is `null` until `getStartupTime()` has measured it, for example by the overlay or `useStartupTime`. Taking a snapshot never records the startup time itself.
 - `cpuUsage` is averaged since the previous snapshot (since process start for the first one).
 - On iOS, sending free disk space off the device requires the `7D9E.1` reason in your app's privacy manifest (see [iOS privacy manifest](#ios-privacy-manifest)). To leave it out, pass `getDiagnosticsSnapshot({ metrics: { disk: false } })`.
 
 ## API
 
-All functions are synchronous. Where a value can't be read, they return `-1` for numbers or `'unknown'` for strings instead of throwing.
+All functions are synchronous. Where a value can't be read, they return `-1` for numbers, `'unknown'` for strings or `false` for booleans instead of throwing.
 
 ### Components
 
@@ -416,7 +432,7 @@ Rebuild your app after upgrading, because the native code changed. The JS API is
 - **CPU readings no longer interfere with each other.** In 0.1 on Android, each call reset the window for every other caller.
 - **FPS colours** are relative to the display's refresh rate. On a 60 Hz screen, green now starts at 54 fps instead of 55.
 
-> **Don't ship 0.2 as an over-the-air update.** CodePush, EAS Update and similar tools only replace the JS bundle. The 0.2 JS calls native methods and events (`getProcessCpuTime`, `onFrameStats`) that a 0.1 build doesn't have, so an app built with 0.1 would crash when it receives the update. Release 0.2 in a new store build, and only send OTA updates that use 0.2 to builds that already include it.
+> **Don't ship 0.2 as an over-the-air update.** CodePush, EAS Update and similar tools only replace the JS bundle. The 0.2 JS calls native methods and events (`getProcessCpuTime`, `onFrameStats`) that a 0.1 build doesn't have. With 0.2.0, an app built with 0.1 crashes when it receives the update. Later versions keep the app running, but values such as CPU and UI FPS are missing, with no warning. Release 0.2 in a new store build, and only send OTA updates that use 0.2 to builds that already include it.
 
 ## Contributing
 

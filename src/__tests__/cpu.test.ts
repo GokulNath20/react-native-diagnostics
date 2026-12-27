@@ -70,6 +70,23 @@ describe('createCpuSampler', () => {
     expect(read()).toBe(first);
   });
 
+  // On a device performance.now() has fractions of a millisecond.
+  it('returns the previous value a fraction of a millisecond later', () => {
+    const now = jest.spyOn(performance, 'now').mockReturnValue(5_000);
+    try {
+      const read = createCpuSampler();
+      const first = read();
+      native.getProcessCpuTime.mockReturnValue(
+        mock.DEFAULTS.processCpuTime + 1
+      );
+      now.mockReturnValue(5_000.2);
+
+      expect(read()).toBe(first);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('returns -1 when native CPU time is unknown', () => {
     native.getProcessCpuTime.mockReturnValue(-1);
 

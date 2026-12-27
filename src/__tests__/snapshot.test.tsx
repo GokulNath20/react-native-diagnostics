@@ -79,6 +79,16 @@ describe('getDiagnosticsSnapshot', () => {
     expect(native.getDeviceInfo).not.toHaveBeenCalled();
   });
 
+  it('is not affected by edits to an earlier snapshot', () => {
+    const first = getDiagnosticsSnapshot();
+    const { bundleId } = first.app;
+    first.app.bundleId = '[redacted]';
+    const second = getDiagnosticsSnapshot().app.bundleId;
+    first.app.bundleId = bundleId; // the cache is shared by the tests below
+
+    expect(second).toBe(bundleId);
+  });
+
   it('includes the latest UI frames while something is monitoring them', async () => {
     const { unmount } = await renderHook(() => useFps());
     await act(() =>

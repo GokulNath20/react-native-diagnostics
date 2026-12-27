@@ -15,16 +15,17 @@ export function formatBytes(bytes: number | null): string {
   if (bytes === null || bytes < 0 || !Number.isFinite(bytes)) {
     return PLACEHOLDER;
   }
-  if (bytes >= GB) {
-    return `${(bytes / GB).toFixed(1)} GB`;
+  // Round before picking the unit, so it never shows "1024 KB".
+  const kb = Math.round(bytes / 1024);
+  if (kb < 1024) {
+    return `${kb} KB`;
   }
-  if (bytes >= 100 * MB) {
-    return `${Math.round(bytes / MB)} MB`;
+  const mb = (bytes / MB).toFixed(1);
+  if (Number(mb) < 100) {
+    return `${mb} MB`;
   }
-  if (bytes >= MB) {
-    return `${(bytes / MB).toFixed(1)} MB`;
-  }
-  return `${Math.round(bytes / 1024)} KB`;
+  const wholeMb = Math.round(bytes / MB);
+  return wholeMb < 1024 ? `${wholeMb} MB` : `${(bytes / GB).toFixed(1)} GB`;
 }
 
 /** Milliseconds as "850 ms" or "1.24 s". */
@@ -32,7 +33,8 @@ export function formatDuration(ms: number | null): string {
   if (ms === null || ms < 0 || !Number.isFinite(ms)) {
     return PLACEHOLDER;
   }
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
+  const wholeMs = Math.round(ms);
+  return wholeMs < 1000 ? `${wholeMs} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
 export function formatFps(fps: number | null): string {

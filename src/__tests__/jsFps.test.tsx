@@ -136,6 +136,46 @@ describe('useJsFps', () => {
     expect(result.current).toEqual({ fps: 50, maxFrameMs: 20, stallCount: 0 });
   });
 
+  // iOS restarts JS timers on willEnterForeground, but AppState only says
+  // 'active' later, on didBecomeActive, so frames run in between.
+  it('ignores the background gap when frames resume first', async () => {
+    const { result } = await renderHook(() => useJsFps());
+
+    await runFrames([0, 20, 40]);
+    await act(() => appStateHandler?.('background'));
+    await runFrames([60_000, 60_020]);
+    await act(() => appStateHandler?.('active'));
+    await runFrames(every(20, 60_040, 61_040));
+
+    expect(result.current).toEqual({
+      fps: 50,
+      maxFrameMs: 20,
+      stallCount: 0,
+    });
+  });
+
+  it('keeps stalls seen just before the app state changes', async () => {
+    const { result } = await renderHook(() => useJsFps());
+
+    await runFrames([0, 20, 220]); // one 200 ms stall
+    await act(() => appStateHandler?.('inactive'));
+    await act(() => appStateHandler?.('active'));
+    await runFrames(every(20, 240, 1240));
+
+    expect(result.current.stallCount).toBe(1);
+  });
+
+  it('keeps a stall seen just before going to the background', async () => {
+    const { result } = await renderHook(() => useJsFps());
+
+    await runFrames([0, 20, 220]); // one 200 ms stall
+    await act(() => appStateHandler?.('background'));
+    await act(() => appStateHandler?.('active'));
+    await runFrames(every(20, 60_000, 61_000));
+
+    expect(result.current).toEqual({ fps: 50, maxFrameMs: 20, stallCount: 1 });
+  });
+
   it('cancels the pending frame and app state listener on unmount', async () => {
     const { unmount } = await renderHook(() => useJsFps());
     await runFrames([0, 20]);

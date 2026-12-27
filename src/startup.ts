@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
 
 let startupTimeMs: number | null = null;
 let prewarmed: boolean | null = null;
@@ -14,9 +14,13 @@ let prewarmed: boolean | null = null;
  */
 export function getStartupTime(): number {
   if (startupTimeMs === null) {
-    startupTimeMs = NativeDiagnostics.getProcessUptime();
+    // Not stored when the read fails, so the next call tries again.
+    startupTimeMs = callNative<number | null>(
+      (native) => native.getProcessUptime(),
+      null
+    );
   }
-  return startupTimeMs;
+  return startupTimeMs ?? -1;
 }
 
 /** The startup time if it has been measured, without measuring it. */
@@ -31,9 +35,12 @@ export function peekStartupTime(): number | null {
  */
 export function wasPrewarmed(): boolean {
   if (prewarmed === null) {
-    prewarmed = NativeDiagnostics.wasPrewarmed();
+    prewarmed = callNative<boolean | null>(
+      (native) => native.wasPrewarmed(),
+      null
+    );
   }
-  return prewarmed;
+  return prewarmed ?? false;
 }
 
 /**

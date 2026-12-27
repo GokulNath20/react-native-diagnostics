@@ -8,7 +8,8 @@ import { createCpuSampler } from './cpu';
 import { getFreeDiskStorage } from './disk';
 import { getLatestFrameStats } from './fps';
 import { getMemoryUsage } from './memory';
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
+import type { NativeDeviceInfo } from './NativeNativeDiagnostics';
 import { peekStartupTime, wasPrewarmed } from './startup';
 import { getThermalState } from './thermal';
 import type { Diagnostics, DiagnosticsMetric } from './useDiagnostics';
@@ -50,7 +51,7 @@ export type DiagnosticsSnapshot = {
     stalls: number;
   } | null;
   startup: {
-    /** null if getStartupTime has not been called yet. */
+    /** null until getStartupTime has measured it. */
     timeMs: number | null;
     /** iOS pre-warming; when true, timeMs isn't a real launch time. */
     prewarmed: boolean;
@@ -66,14 +67,27 @@ type StaticInfo = Omit<DiagnosticsSnapshot['device'], 'refreshRate'> & {
   app: DiagnosticsSnapshot['app'];
 };
 
+const UNKNOWN_DEVICE: NativeDeviceInfo = {
+  model: 'unknown',
+  manufacturer: 'unknown',
+  osVersion: 'unknown',
+  appVersion: 'unknown',
+  buildNumber: 'unknown',
+  bundleId: 'unknown',
+};
+
 // Device and app details can't change while the app runs.
 let staticInfo: StaticInfo | null = null;
 
 function readStaticInfo(): StaticInfo {
   if (staticInfo === null) {
-    const native = NativeDiagnostics.getDeviceInfo();
+    const read = callNative<NativeDeviceInfo | null>(
+      (module) => module.getDeviceInfo(),
+      null
+    );
+    const native = read ?? UNKNOWN_DEVICE;
     const rn = Platform.constants.reactNativeVersion;
-    staticInfo = {
+    const info: StaticInfo = {
       platform: Platform.OS,
       model: native.model,
       manufacturer: native.manufacturer,
@@ -89,6 +103,11 @@ function readStaticInfo(): StaticInfo {
         }`,
       },
     };
+    if (read === null) {
+      // Not stored, so the next snapshot tries again.
+      return info;
+    }
+    staticInfo = info;
   }
   return staticInfo;
 }
@@ -121,9 +140,10 @@ export function getDiagnosticsSnapshot(
     timestamp: new Date().toISOString(),
     device: {
       ...device,
-      refreshRate: NativeDiagnostics.getRefreshRate(),
+      refreshRate: callNative((native) => native.getRefreshRate(), -1),
     },
-    app,
+    // A copy, so editing a snapshot never changes the cached details.
+    app: { ...app },
     diagnostics: {
       batteryLevel: read('battery', getBatteryLevel),
       batteryState: read('battery', getBatteryState),

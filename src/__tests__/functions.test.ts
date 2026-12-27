@@ -45,6 +45,33 @@ describe('synchronous getters', () => {
     expect(getFreeDiskStorage()).toBe(-1);
   });
 
+  it('return -1 instead of throwing when native throws', () => {
+    native.getFreeDiskStorage.mockImplementation(() => {
+      throw new Error('native read failed');
+    });
+
+    expect(getFreeDiskStorage()).toBe(-1);
+  });
+
+  it('return their "unknown" value when any native read throws', () => {
+    const fail = () => {
+      throw new Error('native read failed');
+    };
+    native.getBatteryLevel.mockImplementation(fail);
+    native.getBatteryState.mockImplementation(fail);
+    native.isLowPowerModeEnabled.mockImplementation(fail);
+    native.getMemoryUsage.mockImplementation(fail);
+    native.getThermalState.mockImplementation(fail);
+    native.getProcessCpuTime.mockImplementation(fail);
+
+    expect(getBatteryLevel()).toBe(-1);
+    expect(getBatteryState()).toBe('unknown');
+    expect(isLowPowerModeEnabled()).toBe(false);
+    expect(getMemoryUsage()).toBe(-1);
+    expect(getThermalState()).toBe('unknown');
+    expect(getCpuUsage()).toBe(-1);
+  });
+
   it('read fresh values on every call', () => {
     native.getMemoryUsage.mockReturnValueOnce(1).mockReturnValueOnce(2);
 

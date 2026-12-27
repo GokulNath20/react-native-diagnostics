@@ -171,7 +171,13 @@ function Overlay({
     frame: frameLevel(jsFps.maxFrameMs, jsTarget),
     stalls: (jsFps.stallCount > 0 ? 'warn' : 'good') as Level,
   };
-  const status = worstLevel([levels.ui, levels.js, levels.cpu, levels.thermal]);
+  const status = worstLevel([
+    levels.ui,
+    levels.js,
+    // A hidden metric keeps its last value, which must not colour the dot.
+    shows('cpu') ? levels.cpu : 'neutral',
+    shows('thermal') ? levels.thermal : 'neutral',
+  ]);
 
   const toggle = () => setCollapsed((value) => !value);
 
@@ -467,6 +473,7 @@ function useDraggable({
   const bounds = useRef<Bounds>({ windowWidth, windowHeight, top, bottom });
   const size = useRef<Size | null>(null);
   const point = useRef<{ x: number; y: number } | null>(null);
+  const dragging = useRef(false);
   const side = useRef<'left' | 'right'>(
     position.endsWith('left') ? 'left' : 'right'
   );
@@ -476,7 +483,9 @@ function useDraggable({
     () =>
       (x: number, y: number, { animated = false, snap = true } = {}) => {
         const s = size.current;
-        if (!s) {
+        // While dragging, the finger decides the position; release settles it
+        // with the latest size and bounds.
+        if (!s || dragging.current) {
           return;
         }
         const b = bounds.current;
@@ -536,6 +545,7 @@ function useDraggable({
 
   const [responder] = useState(() => {
     const release = (dx: number, dy: number) => {
+      dragging.current = false;
       pan.flattenOffset();
       const start = point.current ?? { x: 0, y: 0 };
       settle(start.x + dx, start.y + dy, { animated: true });
@@ -547,6 +557,7 @@ function useDraggable({
       onMoveShouldSetPanResponderCapture: (_, gesture) =>
         Math.abs(gesture.dx) > 4 || Math.abs(gesture.dy) > 4,
       onPanResponderGrant: () => {
+        dragging.current = true;
         pan.setOffset(point.current ?? { x: 0, y: 0 });
         pan.setValue({ x: 0, y: 0 });
       },

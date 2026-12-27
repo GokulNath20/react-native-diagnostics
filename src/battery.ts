@@ -1,4 +1,4 @@
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
 
 export type BatteryState = 'charging' | 'full' | 'unplugged' | 'unknown';
 
@@ -7,15 +7,18 @@ export type BatteryState = 'charging' | 'full' | 'unplugged' | 'unknown';
  * iOS simulators return -1 because they have no battery.
  */
 export function getBatteryLevel(): number {
-  return NativeDiagnostics.getBatteryLevel();
+  return callNative((native) => native.getBatteryLevel(), -1);
 }
 
 /** Whether the device is charging, full or running on battery. */
 export function getBatteryState(): BatteryState {
-  return NativeDiagnostics.getBatteryState() as BatteryState;
+  return callNative(
+    (native) => native.getBatteryState() as BatteryState,
+    'unknown'
+  );
 }
 
-/** iOS Low Power Mode or Android Battery Saver. */
+/** iOS Low Power Mode or Android Battery Saver. False if unknown. */
 export function isLowPowerModeEnabled(): boolean {
-  return NativeDiagnostics.isLowPowerModeEnabled();
+  return callNative((native) => native.isLowPowerModeEnabled(), false);
 }

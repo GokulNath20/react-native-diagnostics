@@ -46,4 +46,15 @@ export interface Spec extends TurboModule {
   readonly onFrameStats: CodegenTypes.EventEmitter<NativeFrameStats>;
 }
 
-export default TurboModuleRegistry.getEnforcing<Spec>('NativeDiagnostics');
+// Importing the library must never crash an app, so a missing module, or one
+// that fails to start, becomes null; callNative (native.ts) handles that.
+// getEnforcing rather than get, because it's what apps stub in their Jest setup.
+function load(): Spec | null {
+  try {
+    return TurboModuleRegistry.getEnforcing<Spec>('NativeDiagnostics');
+  } catch {
+    return null;
+  }
+}
+
+export default load();

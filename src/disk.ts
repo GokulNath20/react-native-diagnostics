@@ -1,4 +1,4 @@
-import NativeDiagnostics from './NativeNativeDiagnostics';
+import { callNative } from './native';
 
 /**
  * Free storage available to the app, in bytes. -1 if unknown.
@@ -6,5 +6,5 @@ import NativeDiagnostics from './NativeNativeDiagnostics';
  * caches), so it can be higher than the Android figure for a similar device.
  */
 export function getFreeDiskStorage(): number {
-  return NativeDiagnostics.getFreeDiskStorage();
+  return callNative((native) => native.getFreeDiskStorage(), -1);
 }
